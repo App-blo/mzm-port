@@ -40,8 +40,11 @@ endif
 PYTHON := python3
 PREPROC := $(PYTHON) tools/preproc.py
 
+# -fno-toplevel-reorder / -malign-data=abi: keep data in source order without extra padding.
+# Some copies read past the end of an array into the next one, as the ROM layout allows
+# (e.g. the pause screen copies 0x3000 bytes from the 0x1400 byte sMinimapTilesGfx).
 GAME_CFLAGS := -O2 -g -std=gnu99 -fno-strict-aliasing -fwrapv -funsigned-char \
-	-fno-pie -fcommon -fpermissive -w \
+	-fno-pie -fcommon -fpermissive -w -fno-toplevel-reorder -malign-data=abi \
 	-DPLATFORM_PC $(REGION_FLAGS) -Iinclude/
 
 PLAT_CFLAGS := -O2 -g -std=gnu99 -Wall -Wno-unused -fno-strict-aliasing -funsigned-char \

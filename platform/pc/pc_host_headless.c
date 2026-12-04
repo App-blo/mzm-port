@@ -129,6 +129,29 @@ uint16_t PcHostPresent(const uint32_t* frame)
         PcWriteBmp(path, frame);
     }
 
+    if (getenv("MZM_DUMP") && PcFrameInList(getenv("MZM_DUMP"), sFrame))
+    {
+        int i;
+        fprintf(stderr, "frame %u DISPCNT=%04x BLDCNT=%04x WININ=%04x WINOUT=%04x\n", sFrame,
+            PcIoRead16(IO_DISPCNT), PcIoRead16(IO_BLDCNT), PcIoRead16(IO_WININ), PcIoRead16(IO_WINOUT));
+        for (i = 0; i < 4; i++)
+        {
+            uint16_t cnt = PcIoRead16(IO_BG0CNT + i * 2);
+            fprintf(stderr, "  BG%d CNT=%04x prio=%d char=%x screen=%x 8bpp=%d size=%d ofs=(%d,%d)\n", i, cnt,
+                cnt & 3, ((cnt >> 2) & 3) * 0x4000, ((cnt >> 8) & 0x1F) * 0x800, (cnt >> 7) & 1, cnt >> 14,
+                PcIoRead16(IO_BG0HOFS + i * 4), PcIoRead16(IO_BG0VOFS + i * 4));
+        }
+        if (getenv("MZM_DUMP_VRAM"))
+        {
+            FILE* f = fopen("build/vram.bin", "wb");
+            if (f)
+            {
+                fwrite(gPcVram, 1, PC_VRAM_SIZE, f);
+                fclose(f);
+            }
+        }
+    }
+
     sFrame++;
     PcUpdateScriptedInput();
     return sKeys;
