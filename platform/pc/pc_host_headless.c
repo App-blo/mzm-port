@@ -174,8 +174,8 @@ uint16_t PcHostPresent(const uint32_t* frame)
     if (getenv("MZM_DUMP") && PcFrameInList(getenv("MZM_DUMP"), sFrame))
     {
         int i;
-        fprintf(stderr, "frame %u DISPCNT=%04x BLDCNT=%04x WININ=%04x WINOUT=%04x\n", sFrame,
-            PcIoRead16(IO_DISPCNT), PcIoRead16(IO_BLDCNT), PcIoRead16(IO_WININ), PcIoRead16(IO_WINOUT));
+        fprintf(stderr, "frame %u DISPCNT=%04x BLDCNT=%04x WININ=%04x WINOUT=%04x MOSAIC=%04x\n", sFrame,
+            PcIoRead16(IO_DISPCNT), PcIoRead16(IO_BLDCNT), PcIoRead16(IO_WININ), PcIoRead16(IO_WINOUT), PcIoRead16(IO_MOSAIC));
         for (i = 0; i < 4; i++)
         {
             uint16_t cnt = PcIoRead16(IO_BG0CNT + i * 2);

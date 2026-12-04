@@ -3,7 +3,7 @@
  *
  * Supports: modes 0-5, text and affine backgrounds, regular and affine sprites (4/8bpp,
  * 1D/2D mapping), priorities, windows 0/1/OBJ, alpha blending, brightness and
- * semi-transparent sprites. Not done yet: mosaic.
+ * semi-transparent sprites and mosaic.
  *
  * Every layer is rendered to its own line buffer before composing; this is what will later
  * allow the 3DS build to give each layer its own stereoscopic depth.
@@ -52,6 +52,39 @@ static inline int32_t SignExtend28(uint32_t value)
     return (int32_t)(value << 4) >> 4;
 }
 
+/* ---------------------------------------------------------------- Mosaic */
+
+/* Block sizes from the MOSAIC register (1 = no mosaic) */
+static inline int MosaicBgH(void) { return (PcIoRead16(IO_MOSAIC) & 0xF) + 1; }
+static inline int MosaicBgV(void) { return ((PcIoRead16(IO_MOSAIC) >> 4) & 0xF) + 1; }
+static inline int MosaicObjH(void) { return ((PcIoRead16(IO_MOSAIC) >> 8) & 0xF) + 1; }
+static inline int MosaicObjV(void) { return ((PcIoRead16(IO_MOSAIC) >> 12) & 0xF) + 1; }
+
+static inline int BgMosaic(int bg)
+{
+    return (PcIoRead16(IO_BG0CNT + bg * 2) >> 6) & 1;
+}
+
+/* Lines into the current vertical mosaic block: the BG shows the block's first line */
+static inline int BgMosaicLines(int bg, int y)
+{
+    return BgMosaic(bg) ? y % MosaicBgV() : 0;
+}
+
+/* Horizontal mosaic: every pixel repeats the first pixel of its block */
+static void ApplyBgMosaicH(int bg)
+{
+    int size = MosaicBgH();
+    uint16_t* line = sBgLine[bg];
+    int x;
+
+    if (!BgMosaic(bg) || size <= 1)
+        return;
+
+    for (x = 0; x < GBA_SCREEN_W; x++)
+        line[x] = line[x - x % size];
+}
+
 /* ---------------------------------------------------------------- Backgrounds */
 
 static void RenderTextBg(int bg, int y)
@@ -65,7 +98,7 @@ static void RenderTextBg(int bg, int y)
     int height = (size & 2) ? 512 : 256;
     int hofs = PcIoRead16(IO_BG0HOFS + bg * 4) & 0x1FF;
     int vofs = PcIoRead16(IO_BG0VOFS + bg * 4) & 0x1FF;
-    int py = (y + vofs) & (height - 1);
+    int py = (y - BgMosaicLines(bg, y) + vofs) & (height - 1);
     uint16_t* out = sBgLine[bg];
     int x;
 
@@ -117,11 +150,12 @@ static void RenderAffineBg(int bg, int y)
     int size = 128 << ((cnt >> 14) & 3);
     int16_t pa = (int16_t)PcIoRead16(IO_BG2PA + index * 0x10);
     int16_t pc = (int16_t)PcIoRead16(IO_BG2PA + index * 0x10 + 4);
-    int32_t refX = sAffineX[index];
-    int32_t refY = sAffineY[index];
+    int mosaicLines = BgMosaicLines(bg, y);
+    /* Step the reference point back to the first line of the mosaic block */
+    int32_t refX = sAffineX[index] - mosaicLines * (int16_t)PcIoRead16(IO_BG2PA + index * 0x10 + 2);
+    int32_t refY = sAffineY[index] - mosaicLines * (int16_t)PcIoRead16(IO_BG2PA + index * 0x10 + 6);
     uint16_t* out = sBgLine[bg];
     int x;
-    (void)y;
 
     for (x = 0; x < GBA_SCREEN_W; x++)
     {
@@ -152,6 +186,8 @@ static void RenderBitmapBg(int mode, int y)
     uint32_t page = (dispcnt & (1 << 4)) ? 0xA000 : 0;
     uint16_t* out = sBgLine[2];
     int x;
+
+    y -= BgMosaicLines(2, y);
 
     for (x = 0; x < GBA_SCREEN_W; x++)
     {
@@ -204,6 +240,8 @@ static void RenderSprites(int y)
         int priority = (attr2 >> 10) & 3;
         int palette = (attr2 >> 12) & 0xF;
         int16_t pa = 0x100, pb = 0, pc = 0, pd = 0x100;
+        int mosaic = (attr0 >> 12) & 1;
+        int mosaicH = mosaic ? MosaicObjH() : 1;
         int x;
 
         if (!affine && doubleSize)
@@ -220,6 +258,13 @@ static void RenderSprites(int y)
         lineInSprite = (y - sy) & 0xFF;
         if (lineInSprite >= boundH)
             continue;
+
+        /* Vertical mosaic follows the screen grid, clamped to the sprite's first line */
+        if (mosaic)
+        {
+            int mosaicLine = lineInSprite - y % MosaicObjV();
+            lineInSprite = mosaicLine < 0 ? 0 : mosaicLine;
+        }
 
         sx = attr1 & 0x1FF;
         if (sx >= 256)
@@ -242,14 +287,23 @@ static void RenderSprites(int y)
         {
             int screenX = sx + x;
             int texX, texY, tile, colorIndex;
+            int srcX = x;
             uint16_t color;
 
             if (screenX < 0 || screenX >= GBA_SCREEN_W)
                 continue;
 
+            /* Horizontal mosaic: sample the first pixel of the screen block (inside the sprite) */
+            if (mosaicH > 1)
+            {
+                srcX = x - screenX % mosaicH;
+                if (srcX < 0)
+                    srcX = 0;
+            }
+
             if (affine)
             {
-                int dx = x - boundW / 2;
+                int dx = srcX - boundW / 2;
                 int dy = lineInSprite - boundH / 2;
                 texX = ((pa * dx + pb * dy) >> 8) + width / 2;
                 texY = ((pc * dx + pd * dy) >> 8) + height / 2;
@@ -258,7 +312,7 @@ static void RenderSprites(int y)
             }
             else
             {
-                texX = (attr1 & (1 << 12)) ? (width - 1 - x) : x;
+                texX = (attr1 & (1 << 12)) ? (width - 1 - srcX) : srcX;
                 texY = (attr1 & (1 << 13)) ? (height - 1 - lineInSprite) : lineInSprite;
             }
 
@@ -508,6 +562,8 @@ void PcPpuRenderLine(int y, uint32_t* dst)
             RenderAffineBg(i, y);
         else
             RenderTextBg(i, y);
+
+        ApplyBgMosaicH(i);
     }
 
     /* Backgrounds sorted by priority, then by index */
