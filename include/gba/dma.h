@@ -34,6 +34,10 @@
 #define REG_DMA3_CNT_L (REG_DMA3 + 8)
 #define REG_DMA3_CNT_H (REG_DMA3 + 10)
 
+#ifdef PLATFORM_PC
+void PcDmaSet(int channel, const volatile void* src, volatile void* dst, unsigned int cnt);
+#define DMA_SET(channel, src, dst, cnt) PcDmaSet(channel, (const volatile void*)(src), (volatile void*)(dst), (cnt));
+#else
 #define DMA_SET(channel, src, dst, cnt)                                        \
     {                                                                          \
         vu32 *dma_ = (vu32 *)REG_DMA##channel;                                 \
@@ -42,6 +46,7 @@
         dma_[2]    = (vu32)cnt;                                                \
         dma_[2];                                                               \
     }
+#endif /* PLATFORM_PC */
 
 #define DMA3_COPY_16(src, dst, count)                                          \
     DMA_SET(3, src, dst, C_32_2_16(DMA_ENABLE, count))

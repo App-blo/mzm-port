@@ -1,0 +1,96 @@
+#ifndef PC_PLATFORM_H
+#define PC_PLATFORM_H
+
+/*
+ * Shared declarations for the PC platform layer.
+ * This header must not include the game's headers (they redefine NULL and friends).
+ */
+
+#include <stdint.h>
+#include <stddef.h>
+
+/* ---- GBA memory regions (see include/gba/memory.h) ---- */
+#define PC_EWRAM_SIZE  0x40000
+#define PC_IWRAM_SIZE  0x8000
+#define PC_IO_SIZE     0x400
+#define PC_PALRAM_SIZE 0x400
+#define PC_VRAM_SIZE   0x18000
+#define PC_OAM_SIZE    0x400
+#define PC_SRAM_SIZE   0x10000
+
+extern uint8_t gPcEwram[PC_EWRAM_SIZE];
+extern uint8_t gPcIwram[PC_IWRAM_SIZE];
+extern uint8_t gPcIo[PC_IO_SIZE];
+extern uint8_t gPcPalram[PC_PALRAM_SIZE];
+extern uint8_t gPcVram[PC_VRAM_SIZE];
+extern uint8_t gPcOam[PC_OAM_SIZE];
+extern uint8_t gPcSram[PC_SRAM_SIZE];
+
+/* ---- IO register helpers ---- */
+static inline uint16_t PcIoRead16(uint32_t offset) { return *(uint16_t*)(gPcIo + offset); }
+static inline uint32_t PcIoRead32(uint32_t offset) { return *(uint32_t*)(gPcIo + offset); }
+static inline void PcIoWrite16(uint32_t offset, uint16_t value) { *(uint16_t*)(gPcIo + offset) = value; }
+
+#define IO_DISPCNT   0x000
+#define IO_DISPSTAT  0x004
+#define IO_VCOUNT    0x006
+#define IO_BG0CNT    0x008
+#define IO_BG0HOFS   0x010
+#define IO_BG0VOFS   0x012
+#define IO_BG2PA     0x020
+#define IO_BG2X      0x028
+#define IO_BG2Y      0x02C
+#define IO_BG3PA     0x030
+#define IO_BG3X      0x038
+#define IO_BG3Y      0x03C
+#define IO_WIN0H     0x040
+#define IO_WIN1H     0x042
+#define IO_WIN0V     0x044
+#define IO_WIN1V     0x046
+#define IO_WININ     0x048
+#define IO_WINOUT    0x04A
+#define IO_MOSAIC    0x04C
+#define IO_BLDCNT    0x050
+#define IO_BLDALPHA  0x052
+#define IO_BLDY      0x054
+#define IO_DMA0      0x0B0
+#define IO_KEYINPUT  0x130
+#define IO_IE        0x200
+#define IO_IF        0x202
+#define IO_IME       0x208
+
+#define GBA_SCREEN_W 240
+#define GBA_SCREEN_H 160
+
+/* GBA key bits (active low in KEYINPUT) */
+#define PC_KEY_A      (1 << 0)
+#define PC_KEY_B      (1 << 1)
+#define PC_KEY_SELECT (1 << 2)
+#define PC_KEY_START  (1 << 3)
+#define PC_KEY_RIGHT  (1 << 4)
+#define PC_KEY_LEFT   (1 << 5)
+#define PC_KEY_UP     (1 << 6)
+#define PC_KEY_DOWN   (1 << 7)
+#define PC_KEY_R      (1 << 8)
+#define PC_KEY_L      (1 << 9)
+
+/* ---- DMA (pc_dma.c) ---- */
+void PcDmaSet(int channel, const volatile void* src, volatile void* dst, unsigned int cnt);
+void PcDmaOnVBlank(void);
+void PcDmaOnHBlank(void);
+
+/* ---- PPU (pc_ppu.c) ---- */
+/* Renders one scanline of the current GBA state into dst (ABGR8888, 240 pixels) */
+void PcPpuRenderLine(int y, uint32_t* dst);
+
+/* ---- Frame driver (pc_main.c) ---- */
+void PcRunFrame(void);
+
+/* ---- Host backend (pc_host_sdl.c / pc_host_headless.c) ---- */
+int PcHostInit(void);
+/* Presents a finished 240x160 frame, returns the GBA key state (1 = pressed) */
+uint16_t PcHostPresent(const uint32_t* frame);
+int PcHostShouldQuit(void);
+void PcHostShutdown(void);
+
+#endif /* PC_PLATFORM_H */

@@ -42,6 +42,11 @@
  */
 // #define USE_EWRAM_SYMBOLS
 
+// PC / 3DS port: build the non matching C versions of every function
+#ifdef PLATFORM_PC
+#define NON_MATCHING
+#endif
+
 // Automatically change a few flags if modern is enabled
 #ifdef MODERN
 // We always want bug fixes if we're using a modern compiler

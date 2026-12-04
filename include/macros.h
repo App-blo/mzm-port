@@ -588,7 +588,7 @@
  * @brief Shorthand to specify that something should be in the section allocated to IWRAM
  * 
  */
-#ifndef MODERN
+#if !defined(MODERN) && !defined(PLATFORM_PC)
 #define IWRAM_DATA __attribute__((section("iwram_data")))
 #else
 #define IWRAM_DATA

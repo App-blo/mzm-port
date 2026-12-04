@@ -3,7 +3,12 @@
 
 #include "types.h"
 
+#ifdef PLATFORM_PC
+void PcSyscall(int num);
+#define SYSCALL(num) PcSyscall(num)
+#else
 #define SYSCALL(num) asm("svc " #num)
+#endif
 
 #define SYSCALL_SoftReset 0
 #define SYSCALL_RegisterRamReset 1

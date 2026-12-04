@@ -1,0 +1,146 @@
+/*
+ * Headless host: no window, used for automated testing.
+ *
+ * Environment variables:
+ *   MZM_FRAMES=N           quit after N frames (default 600)
+ *   MZM_SHOTS=a,b,c        save build/shots/frame_XXXXX.bmp at those frames
+ *   MZM_INPUT=f:keys,...   from frame f hold keys (letters A B S=start E=select U D L R l r), e.g. 300:S,310:
+ */
+#ifdef PC_NO_SDL
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "pc_platform.h"
+
+static uint32_t sFrame;
+static uint32_t sMaxFrames = 600;
+static uint16_t sKeys;
+
+static int PcFrameInList(const char* list, uint32_t frame)
+{
+    const char* p = list;
+
+    while (p != NULL && *p)
+    {
+        if ((uint32_t)strtoul(p, NULL, 10) == frame)
+            return 1;
+        p = strchr(p, ',');
+        if (p)
+            p++;
+    }
+    return 0;
+}
+
+static uint16_t PcParseKeys(const char* s)
+{
+    uint16_t keys = 0;
+
+    for (; *s && *s != ','; s++)
+    {
+        switch (*s)
+        {
+            case 'A': keys |= PC_KEY_A; break;
+            case 'B': keys |= PC_KEY_B; break;
+            case 'S': keys |= PC_KEY_START; break;
+            case 'E': keys |= PC_KEY_SELECT; break;
+            case 'U': keys |= PC_KEY_UP; break;
+            case 'D': keys |= PC_KEY_DOWN; break;
+            case 'L': keys |= PC_KEY_LEFT; break;
+            case 'R': keys |= PC_KEY_RIGHT; break;
+            case 'l': keys |= PC_KEY_L; break;
+            case 'r': keys |= PC_KEY_R; break;
+        }
+    }
+    return keys;
+}
+
+static void PcUpdateScriptedInput(void)
+{
+    const char* p = getenv("MZM_INPUT");
+
+    while (p != NULL && *p)
+    {
+        uint32_t frame = (uint32_t)strtoul(p, NULL, 10);
+        const char* colon = strchr(p, ':');
+
+        if (colon == NULL)
+            break;
+        if (frame == sFrame)
+            sKeys = PcParseKeys(colon + 1);
+
+        p = strchr(colon, ',');
+        if (p)
+            p++;
+    }
+}
+
+static void PcWriteBmp(const char* path, const uint32_t* frame)
+{
+    FILE* f = fopen(path, "wb");
+    uint8_t header[54] = { 0 };
+    uint32_t dataSize = GBA_SCREEN_W * GBA_SCREEN_H * 3;
+    uint32_t fileSize = 54 + dataSize;
+    int x, y;
+
+    if (f == NULL)
+        return;
+
+    header[0] = 'B'; header[1] = 'M';
+    memcpy(&header[2], &fileSize, 4);
+    header[10] = 54;
+    header[14] = 40;
+    *(int32_t*)&header[18] = GBA_SCREEN_W;
+    *(int32_t*)&header[22] = GBA_SCREEN_H;
+    header[26] = 1;
+    header[28] = 24;
+    memcpy(&header[34], &dataSize, 4);
+    fwrite(header, 1, 54, f);
+
+    for (y = GBA_SCREEN_H - 1; y >= 0; y--)
+    {
+        for (x = 0; x < GBA_SCREEN_W; x++)
+        {
+            uint32_t c = frame[y * GBA_SCREEN_W + x];
+            uint8_t bgr[3] = { (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF };
+            fwrite(bgr, 1, 3, f);
+        }
+    }
+    fclose(f);
+}
+
+int PcHostInit(void)
+{
+    const char* frames = getenv("MZM_FRAMES");
+
+    if (frames)
+        sMaxFrames = (uint32_t)strtoul(frames, NULL, 10);
+    system("mkdir -p build/shots");
+    return 1;
+}
+
+uint16_t PcHostPresent(const uint32_t* frame)
+{
+    const char* shots = getenv("MZM_SHOTS");
+
+    if (shots && PcFrameInList(shots, sFrame))
+    {
+        char path[64];
+        sprintf(path, "build/shots/frame_%05u.bmp", sFrame);
+        PcWriteBmp(path, frame);
+    }
+
+    sFrame++;
+    PcUpdateScriptedInput();
+    return sKeys;
+}
+
+int PcHostShouldQuit(void)
+{
+    return sFrame >= sMaxFrames;
+}
+
+void PcHostShutdown(void)
+{
+    printf("headless: ran %u frames\n", sFrame);
+}
+#endif /* PC_NO_SDL */

@@ -1,0 +1,156 @@
+/*
+ * Entry point and frame driver for the PC port.
+ *
+ * On the GBA the main loop halts until the v-blank interrupt. Here, every time the game
+ * waits for v-blank we emulate one whole video frame: the v-blank interrupt, the 160 visible
+ * scanlines (with their h-blank / v-count interrupts and h-blank DMAs) and the presentation.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "pc_platform.h"
+
+#if defined(__linux__)
+#include <signal.h>
+#include <execinfo.h>
+#include <unistd.h>
+
+static void PcCrashHandler(int sig)
+{
+    void* frames[64];
+    int count = backtrace(frames, 64);
+
+    fprintf(stderr, "crash: signal %d, backtrace (resolve with addr2line -f -e mzm):\n", sig);
+    backtrace_symbols_fd(frames, count, 2);
+    _exit(1);
+}
+#endif
+
+/* Game symbols */
+typedef void (*PcFunc)(void);
+extern const PcFunc sIntrTable[13];
+void agbmain(void);
+
+#define INTR_INDEX_VBLANK 3
+#define INTR_INDEX_HBLANK 4
+#define INTR_INDEX_VCOUNT 5
+
+#define IE_VBLANK (1 << 0)
+#define IE_HBLANK (1 << 1)
+#define IE_VCOUNT (1 << 2)
+
+#define DISPSTAT_IN_VBLANK  (1 << 0)
+#define DISPSTAT_IN_HBLANK  (1 << 1)
+#define DISPSTAT_VCOUNT_HIT (1 << 2)
+#define DISPSTAT_VBLANK_IRQ (1 << 3)
+#define DISPSTAT_HBLANK_IRQ (1 << 4)
+#define DISPSTAT_VCOUNT_IRQ (1 << 5)
+
+static uint32_t sFrameBuffer[GBA_SCREEN_W * GBA_SCREEN_H];
+static uint32_t sFrameCount;
+
+static int PcInterruptEnabled(uint16_t ieFlag, uint16_t dispstatFlag)
+{
+    if (!(PcIoRead16(IO_IME) & 1))
+        return 0;
+    if (!(PcIoRead16(IO_IE) & ieFlag))
+        return 0;
+    if (!(PcIoRead16(IO_DISPSTAT) & dispstatFlag))
+        return 0;
+    return 1;
+}
+
+static void PcCallInterrupt(int index)
+{
+    if (sIntrTable[index] != NULL)
+        sIntrTable[index]();
+}
+
+static void PcSetVCount(int line)
+{
+    uint16_t dispstat = PcIoRead16(IO_DISPSTAT);
+    int lyc = dispstat >> 8;
+
+    PcIoWrite16(IO_VCOUNT, (uint16_t)line);
+
+    dispstat &= ~(DISPSTAT_IN_VBLANK | DISPSTAT_IN_HBLANK | DISPSTAT_VCOUNT_HIT);
+    if (line >= GBA_SCREEN_H && line < 227)
+        dispstat |= DISPSTAT_IN_VBLANK;
+    if (line == lyc)
+        dispstat |= DISPSTAT_VCOUNT_HIT;
+    PcIoWrite16(IO_DISPSTAT, dispstat);
+
+    if (line == lyc && PcInterruptEnabled(IE_VCOUNT, DISPSTAT_VCOUNT_IRQ))
+        PcCallInterrupt(INTR_INDEX_VCOUNT);
+}
+
+void PcRunFrame(void)
+{
+    int y;
+    uint16_t keys;
+
+    /* V-blank */
+    PcSetVCount(GBA_SCREEN_H);
+    if (PcInterruptEnabled(IE_VBLANK, DISPSTAT_VBLANK_IRQ))
+        PcCallInterrupt(INTR_INDEX_VBLANK);
+    PcDmaOnVBlank();
+
+    /* Visible scanlines */
+    for (y = 0; y < GBA_SCREEN_H; y++)
+    {
+        PcSetVCount(y);
+        PcPpuRenderLine(y, &sFrameBuffer[y * GBA_SCREEN_W]);
+
+        PcIoWrite16(IO_DISPSTAT, PcIoRead16(IO_DISPSTAT) | DISPSTAT_IN_HBLANK);
+        if (PcInterruptEnabled(IE_HBLANK, DISPSTAT_HBLANK_IRQ))
+            PcCallInterrupt(INTR_INDEX_HBLANK);
+        PcDmaOnHBlank();
+    }
+
+    /*
+     * The game logic of the next frame runs "during" the top of the screen. Some loading code
+     * busy-waits until VCOUNT leaves the visible area, so report line 0 while the logic runs.
+     */
+    PcIoWrite16(IO_VCOUNT, 0);
+    PcIoWrite16(IO_DISPSTAT, PcIoRead16(IO_DISPSTAT) & ~(DISPSTAT_IN_VBLANK | DISPSTAT_IN_HBLANK));
+
+    keys = PcHostPresent(sFrameBuffer);
+    /* KEYINPUT is active low */
+    PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));
+
+    sFrameCount++;
+    if (getenv("MZM_TRACE") && sFrameCount % 30 == 0)
+        fprintf(stderr, "frame %u\n", sFrameCount);
+
+    if (PcHostShouldQuit())
+    {
+        PcHostShutdown();
+        exit(0);
+    }
+}
+
+int main(int argc, char** argv)
+{
+    (void)argc;
+    (void)argv;
+
+#if defined(__linux__)
+    signal(SIGSEGV, PcCrashHandler);
+    signal(SIGBUS, PcCrashHandler);
+#endif
+
+    if (!PcHostInit())
+        return 1;
+
+    PcIoWrite16(IO_KEYINPUT, 0x3FF);
+
+    /* crt0 restarts agbmain whenever it returns (game reset) */
+    while (1)
+    {
+        if (getenv("MZM_TRACE"))
+            fprintf(stderr, "agbmain start\n");
+        agbmain();
+    }
+
+    return 0;
+}

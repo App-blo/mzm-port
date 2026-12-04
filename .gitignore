@@ -28,3 +28,12 @@ tools/agbcc
 .clangd
 
 err.log
+
+# PC port
+/build/
+/platform/pc/sdl2/
+/mzm
+SDL2.dll
+*.log
+run.txt
+crash.txt
