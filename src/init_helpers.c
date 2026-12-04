@@ -53,7 +53,12 @@ void ResetFreeOam(void)
     for (i = gNextOamSlot; i < OAM_BUFFER_DATA_SIZE; oam++, i++)
     {
         // Part 1
+#ifdef PLATFORM_PC
+        // Also set the "disable" bit: at X 255 the slot would be visible in the widescreen margin
+        *oam++ = UCHAR_MAX | 0x200;
+#else
         *oam++ = UCHAR_MAX;
+#endif
 
         // Part 2
         *oam++ = UCHAR_MAX;

@@ -1,3 +1,4 @@
+#include "pc_widescreen.h"
 #include "sprite.h"
 #include "sprite_debris.h"
 #include "syscalls.h"
@@ -1671,6 +1672,10 @@ void SpriteCheckOnScreen(struct SpriteData* pSprite)
     spriteLeft = bgXRange - PIXEL_TO_SUB_PIXEL(pSprite->drawDistanceHorizontal);
     drawOffset = PIXEL_TO_SUB_PIXEL(pSprite->drawDistanceHorizontal) + SCREEN_SIZE_X_SUB_PIXEL;
     spriteRight = bgXRange + drawOffset;
+
+    // PC widescreen: sprites in the side margins are on screen too
+    spriteLeft -= PC_WIDE_MARGIN_SUB_PIXEL;
+    spriteRight += PC_WIDE_MARGIN_SUB_PIXEL;
 
     if (spriteLeft < spriteXRange && spriteXRange < spriteRight && spriteBottom < spriteYRange && spriteYRange < spriteTop)
     {

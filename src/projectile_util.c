@@ -1,3 +1,4 @@
+#include "pc_widescreen.h"
 #include "projectile_util.h"
 #include "gba.h"
 #include "projectile.h"
@@ -711,6 +712,10 @@ void ProjectileCheckDespawn(struct ProjectileData* pProj)
 
     drawDistance += (SCREEN_SIZE_X_SUB_PIXEL);
     projRight = bgXRange + drawDistance;
+
+    // PC widescreen: projectiles in the side margins are on screen too
+    projLeft -= PC_WIDE_MARGIN_SUB_PIXEL;
+    projRight += PC_WIDE_MARGIN_SUB_PIXEL;
 
     if (projLeft < xDistance && xDistance < projRight && projTop < yDistance && yDistance < projBottom)
         pProj->status |= PROJ_STATUS_ON_SCREEN;

@@ -108,7 +108,8 @@ static void PcWriteBmp(const char* path, const uint32_t* frame)
 {
     FILE* f = fopen(path, "wb");
     uint8_t header[54] = { 0 };
-    uint32_t dataSize = GBA_SCREEN_W * GBA_SCREEN_H * 3;
+    uint32_t rowSize = (gPcScreenW * 3 + 3) & ~3u;
+    uint32_t dataSize = rowSize * GBA_SCREEN_H;
     uint32_t fileSize = 54 + dataSize;
     int x, y;
 
@@ -119,7 +120,7 @@ static void PcWriteBmp(const char* path, const uint32_t* frame)
     memcpy(&header[2], &fileSize, 4);
     header[10] = 54;
     header[14] = 40;
-    *(int32_t*)&header[18] = GBA_SCREEN_W;
+    *(int32_t*)&header[18] = gPcScreenW;
     *(int32_t*)&header[22] = GBA_SCREEN_H;
     header[26] = 1;
     header[28] = 24;
@@ -128,12 +129,15 @@ static void PcWriteBmp(const char* path, const uint32_t* frame)
 
     for (y = GBA_SCREEN_H - 1; y >= 0; y--)
     {
-        for (x = 0; x < GBA_SCREEN_W; x++)
+        static const uint8_t pad[3];
+
+        for (x = 0; x < gPcScreenW; x++)
         {
-            uint32_t c = frame[y * GBA_SCREEN_W + x];
+            uint32_t c = frame[y * gPcScreenW + x];
             uint8_t bgr[3] = { (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF };
             fwrite(bgr, 1, 3, f);
         }
+        fwrite(pad, 1, rowSize - gPcScreenW * 3, f);
     }
     fclose(f);
 }
@@ -174,8 +178,8 @@ uint16_t PcHostPresent(const uint32_t* frame)
     if (getenv("MZM_DUMP") && PcFrameInList(getenv("MZM_DUMP"), sFrame))
     {
         int i;
-        fprintf(stderr, "frame %u DISPCNT=%04x BLDCNT=%04x WININ=%04x WINOUT=%04x MOSAIC=%04x\n", sFrame,
-            PcIoRead16(IO_DISPCNT), PcIoRead16(IO_BLDCNT), PcIoRead16(IO_WININ), PcIoRead16(IO_WINOUT), PcIoRead16(IO_MOSAIC));
+        fprintf(stderr, "frame %u DISPCNT=%04x BLDCNT=%04x WININ=%04x WINOUT=%04x MOSAIC=%04x BLDALPHA=%04x\n", sFrame,
+            PcIoRead16(IO_DISPCNT), PcIoRead16(IO_BLDCNT), PcIoRead16(IO_WININ), PcIoRead16(IO_WINOUT), PcIoRead16(IO_MOSAIC), PcIoRead16(IO_BLDALPHA));
         for (i = 0; i < 4; i++)
         {
             uint16_t cnt = PcIoRead16(IO_BG0CNT + i * 2);
@@ -189,6 +193,12 @@ uint16_t PcHostPresent(const uint32_t* frame)
             if (f)
             {
                 fwrite(gPcVram, 1, PC_VRAM_SIZE, f);
+                fclose(f);
+            }
+            f = fopen("build/oam.bin", "wb");
+            if (f)
+            {
+                fwrite(gPcOam, 1, PC_OAM_SIZE, f);
                 fclose(f);
             }
         }

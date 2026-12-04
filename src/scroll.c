@@ -1,3 +1,4 @@
+#include "pc_widescreen.h"
 #include "scroll.h"
 #include "gba.h"
 
@@ -250,6 +251,10 @@ void ScrollProcess(struct Coordinates* pCoords)
     screenX = gCamera.xPosition;
     screenY = gCamera.yPosition;
 
+    // PC widescreen: the side margins may show the current scrolls, or the whole room outside them
+    PC_SET_VIEW_LIMITS(BLOCK_TO_SUB_PIXEL(SCREEN_X_PADDING),
+        BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width - SCREEN_X_PADDING));
+
     // Check for first scroll
     pScroll = gCurrentScrolls;
     if (pScroll->within != SCROLL_NOT_WITHIN_FLAG)
@@ -257,12 +262,26 @@ void ScrollProcess(struct Coordinates* pCoords)
         // Get positions
         screenX = ScrollProcessX(pScroll, pCoords);
         screenY = ScrollProcessY(pScroll, pCoords);
+        PC_SET_VIEW_LIMITS(pScroll->xStart, pScroll->xEnd);
     }
 
     // Check for second scroll
     pScroll++;
     if (pScroll->within != SCROLL_NOT_WITHIN_FLAG)
     {
+#ifdef PLATFORM_PC
+        // Between two scrolls, both are visible
+        if (gCurrentScrolls[0].within != SCROLL_NOT_WITHIN_FLAG)
+        {
+            PC_SET_VIEW_LIMITS(gPcViewLimitLeft < pScroll->xStart ? gPcViewLimitLeft : pScroll->xStart,
+                gPcViewLimitRight > pScroll->xEnd ? gPcViewLimitRight : pScroll->xEnd);
+        }
+        else
+        {
+            PC_SET_VIEW_LIMITS(pScroll->xStart, pScroll->xEnd);
+        }
+#endif
+
         // Get positions, compute middle between previous and new positions
         // This merges the results of this scroll with the previous one
         screenX = DIV_SHIFT(screenX + ScrollProcessX(pScroll, pCoords), 2);
@@ -355,6 +374,25 @@ void ScrollScreen(u16 screenX, u16 screenY)
  */
 s32 ScrollProcessX(struct Scroll* pScroll, struct Coordinates* pCoords)
 {
+#ifdef PLATFORM_PC
+    if (PC_WIDE_MARGIN != 0)
+    {
+        // Widescreen: same as below, but the wide view (screen plus margins) stays in the scroll.
+        // A scroll narrower than the wide view is centered
+        s32 left = pScroll->xStart + PC_WIDE_MARGIN_SUB_PIXEL;
+        s32 right = pScroll->xEnd - SCREEN_SIZE_X_SUB_PIXEL - PC_WIDE_MARGIN_SUB_PIXEL;
+        s32 target = pCoords->x - SCROLL_X_ANCHOR;
+
+        if (left > right)
+            return (pScroll->xStart + pScroll->xEnd - SCREEN_SIZE_X_SUB_PIXEL) / 2;
+        if (target < left)
+            return left;
+        if (target > right)
+            return right;
+        return target;
+    }
+#endif
+
     // Check is on the far left of the scroll, i.e. if the distance between the start and the coords X is smaller than the anchor
     if (pCoords->x < pScroll->xStart + SCROLL_X_ANCHOR)
     {
@@ -820,6 +858,31 @@ void ScrollWithNoScrollsX(struct Coordinates* pCoords)
 
     xPosition = pCoords->x;
     offsetX = gScreenXOffset;
+
+#ifdef PLATFORM_PC
+    PC_SET_VIEW_LIMITS(SCREEN_X_BLOCK_PADDING,
+        BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width) - SCREEN_X_BLOCK_PADDING);
+
+    if (PC_WIDE_MARGIN != 0)
+    {
+        // Widescreen: same limits as below, moved in by the margins so the wide view stays in the
+        // room. A room narrower than the wide view is centered
+        s32 left = SCREEN_X_BLOCK_PADDING + PC_WIDE_MARGIN_SUB_PIXEL;
+        s32 right = BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width) -
+            SCREEN_X_BLOCK_PADDING - SCREEN_SIZE_X_SUB_PIXEL - PC_WIDE_MARGIN_SUB_PIXEL;
+        s32 target = xPosition - SCROLL_X_ANCHOR + offsetX;
+
+        if (left > right)
+            xOffset = (left + right) / 2;
+        else if (target < left)
+            xOffset = left;
+        else if (target > right)
+            xOffset = right;
+        else
+            xOffset = target;
+    }
+    else
+#endif
     if (xPosition < (BLOCK_SIZE * 9 + HALF_BLOCK_SIZE) - offsetX)
     {
         xOffset = SCREEN_X_BLOCK_PADDING;

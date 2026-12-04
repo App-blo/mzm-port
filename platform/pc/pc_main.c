@@ -46,7 +46,59 @@ void agbmain(void);
 #define DISPSTAT_HBLANK_IRQ (1 << 4)
 #define DISPSTAT_VCOUNT_IRQ (1 << 5)
 
-static uint32_t sFrameBuffer[GBA_SCREEN_W * GBA_SCREEN_H];
+static uint32_t sFrameBuffer[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+
+/*
+ * Widescreen. The margin is set with MZM_WIDE (pixels per side, 0 = off). The default, 22,
+ * gives 284x160: about 16:9. Only gameplay is widened; the game reads gPcWideMargin
+ * (include/pc_widescreen.h) to widen its camera, tilemap streaming and sprite culling.
+ */
+#define PC_DEFAULT_WIDE_MARGIN 22
+
+int gPcScreenW = GBA_SCREEN_W;
+int32_t gPcWideMargin;
+int gPcWideActive;
+int gPcWideClipLeft;
+int gPcWideClipRight;
+
+/* Horizontal area the camera may show, in world sub-pixels, written by the game's scroll code */
+int32_t gPcViewLimitLeft = -0x10000;
+int32_t gPcViewLimitRight = 0x10000;
+
+extern uint16_t gBg1XPosition;
+/* pc_game_hooks.c */
+int PcGameWantsWideView(void);
+
+static void PcWideInit(void)
+{
+    const char* env = getenv("MZM_WIDE");
+
+    gPcWideMargin = env != NULL ? atoi(env) : PC_DEFAULT_WIDE_MARGIN;
+    if (gPcWideMargin < 0)
+        gPcWideMargin = 0;
+    if (gPcWideMargin > (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2)
+        gPcWideMargin = (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2;
+
+    gPcScreenW = GBA_SCREEN_W + 2 * gPcWideMargin;
+}
+
+/* Decides whether the margins are drawn this frame and converts the camera limits to pixels */
+static void PcWideUpdate(void)
+{
+    gPcWideActive = gPcWideMargin > 0 && PcGameWantsWideView();
+    gPcWideClipLeft = (gPcViewLimitLeft - (int32_t)gBg1XPosition) / 4;
+    gPcWideClipRight = (gPcViewLimitRight - (int32_t)gBg1XPosition) / 4;
+
+    /*
+     * The limits only hide the margins: the 240 pixels of the GBA screen always show what the
+     * game shows. Moving between scrolls the limits switch at once while the camera is still
+     * catching up, and would otherwise black out part of the regular screen.
+     */
+    if (gPcWideClipLeft > 0)
+        gPcWideClipLeft = 0;
+    if (gPcWideClipRight < GBA_SCREEN_W)
+        gPcWideClipRight = GBA_SCREEN_W;
+}
 static uint32_t sFrameCount;
 
 static int PcInterruptEnabled(uint16_t ieFlag, uint16_t dispstatFlag)
@@ -96,10 +148,11 @@ void PcRunFrame(void)
     PcDmaOnVBlank();
 
     /* Visible scanlines */
+    PcWideUpdate();
     for (y = 0; y < GBA_SCREEN_H; y++)
     {
         PcSetVCount(y);
-        PcPpuRenderLine(y, &sFrameBuffer[y * GBA_SCREEN_W]);
+        PcPpuRenderLine(y, &sFrameBuffer[y * gPcScreenW]);
 
         PcIoWrite16(IO_DISPSTAT, PcIoRead16(IO_DISPSTAT) | DISPSTAT_IN_HBLANK);
         if (PcInterruptEnabled(IE_HBLANK, DISPSTAT_HBLANK_IRQ))
@@ -142,6 +195,7 @@ int main(int argc, char** argv)
     signal(SIGBUS, PcCrashHandler);
 #endif
 
+    PcWideInit();
     if (!PcHostInit())
         return 1;
 

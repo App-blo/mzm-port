@@ -7,6 +7,10 @@
  *
  * Every layer is rendered to its own line buffer before composing; this is what will later
  * allow the 3DS build to give each layer its own stereoscopic depth.
+ *
+ * Widescreen: during gameplay the line extends gPcWideMargin pixels past both sides of the GBA
+ * screen (screen x from -margin to 240 + margin). Line buffers are indexed by x + margin.
+ * Outside gameplay the regular 240 pixels are drawn centered, with black bars.
  */
 #include <string.h>
 #include "pc_platform.h"
@@ -18,12 +22,23 @@
 /* Pixel present in a layer line buffer */
 #define PIXEL_OPAQUE 0x8000
 
-static uint16_t sBgLine[4][GBA_SCREEN_W];
-static uint16_t sObjLine[GBA_SCREEN_W];
-static uint8_t sObjPrio[GBA_SCREEN_W];
-static uint8_t sObjSemi[GBA_SCREEN_W];
-static uint8_t sObjWindow[GBA_SCREEN_W];
-static uint8_t sWindowMask[GBA_SCREEN_W];
+static uint16_t sBgLine[4][PC_MAX_SCREEN_W];
+static uint16_t sObjLine[PC_MAX_SCREEN_W];
+static uint8_t sObjPrio[PC_MAX_SCREEN_W];
+static uint8_t sObjSemi[PC_MAX_SCREEN_W];
+static uint8_t sObjWindow[PC_MAX_SCREEN_W];
+static uint8_t sWindowMask[PC_MAX_SCREEN_W];
+
+/* Pixels drawn left of screen x 0 on the current line, and the line width */
+static int sMargin;
+static int sLineW = GBA_SCREEN_W;
+
+/* Modulo that stays positive for negative screen coordinates */
+static inline int PosMod(int value, int mod)
+{
+    int r = value % mod;
+    return r < 0 ? r + mod : r;
+}
 
 /* Internal affine reference points (latched at v-blank, advanced every line) */
 static int32_t sAffineX[2];
@@ -81,8 +96,13 @@ static void ApplyBgMosaicH(int bg)
     if (!BgMosaic(bg) || size <= 1)
         return;
 
-    for (x = 0; x < GBA_SCREEN_W; x++)
-        line[x] = line[x - x % size];
+    for (x = 0; x < sLineW; x++)
+    {
+        int screenX = x - sMargin;
+        int src = screenX - PosMod(screenX, size) + sMargin;
+
+        line[x] = line[src < 0 ? 0 : src];
+    }
 }
 
 /* ---------------------------------------------------------------- Backgrounds */
@@ -102,9 +122,9 @@ static void RenderTextBg(int bg, int y)
     uint16_t* out = sBgLine[bg];
     int x;
 
-    for (x = 0; x < GBA_SCREEN_W; x++)
+    for (x = 0; x < sLineW; x++)
     {
-        int px = (x + hofs) & (width - 1);
+        int px = (x - sMargin + hofs) & (width - 1);
         uint32_t block = 0;
         uint32_t entryOffset;
         uint16_t entry;
@@ -157,10 +177,10 @@ static void RenderAffineBg(int bg, int y)
     uint16_t* out = sBgLine[bg];
     int x;
 
-    for (x = 0; x < GBA_SCREEN_W; x++)
+    for (x = 0; x < sLineW; x++)
     {
-        int px = (refX + pa * x) >> 8;
-        int py = (refY + pc * x) >> 8;
+        int px = (refX + pa * (x - sMargin)) >> 8;
+        int py = (refY + pc * (x - sMargin)) >> 8;
         int tile, colorIndex;
 
         if (wrap)
@@ -189,20 +209,26 @@ static void RenderBitmapBg(int mode, int y)
 
     y -= BgMosaicLines(2, y);
 
-    for (x = 0; x < GBA_SCREEN_W; x++)
+    for (x = 0; x < sLineW; x++)
     {
-        if (mode == 3)
+        int sx = x - sMargin;
+
+        if (sx < 0 || sx >= GBA_SCREEN_W)
         {
-            out[x] = (Vram16((y * GBA_SCREEN_W + x) * 2) & 0x7FFF) | PIXEL_OPAQUE;
+            out[x] = 0;
+        }
+        else if (mode == 3)
+        {
+            out[x] = (Vram16((y * GBA_SCREEN_W + sx) * 2) & 0x7FFF) | PIXEL_OPAQUE;
         }
         else if (mode == 4)
         {
-            uint8_t colorIndex = Vram8(page + y * GBA_SCREEN_W + x);
+            uint8_t colorIndex = Vram8(page + y * GBA_SCREEN_W + sx);
             out[x] = colorIndex ? (Pal(colorIndex) | PIXEL_OPAQUE) : 0;
         }
         else
         {
-            out[x] = (x < 160 && y < 128) ? ((Vram16(page + (y * 160 + x) * 2) & 0x7FFF) | PIXEL_OPAQUE) : 0;
+            out[x] = (sx < 160 && y < 128) ? ((Vram16(page + (y * 160 + sx) * 2) & 0x7FFF) | PIXEL_OPAQUE) : 0;
         }
     }
 }
@@ -266,8 +292,9 @@ static void RenderSprites(int y)
             lineInSprite = mosaicLine < 0 ? 0 : mosaicLine;
         }
 
+        /* 9-bit X: with the wide view, 256..383 are right of the screen, not negative */
         sx = attr1 & 0x1FF;
-        if (sx >= 256)
+        if (sx >= (sMargin ? 384 : 256))
             sx -= 512;
 
         if (bitmapMode && tileBase < 512)
@@ -290,13 +317,13 @@ static void RenderSprites(int y)
             int srcX = x;
             uint16_t color;
 
-            if (screenX < 0 || screenX >= GBA_SCREEN_W)
+            if (screenX < -sMargin || screenX >= GBA_SCREEN_W + sMargin)
                 continue;
 
             /* Horizontal mosaic: sample the first pixel of the screen block (inside the sprite) */
             if (mosaicH > 1)
             {
-                srcX = x - screenX % mosaicH;
+                srcX = x - PosMod(screenX, mosaicH);
                 if (srcX < 0)
                     srcX = 0;
             }
@@ -340,6 +367,8 @@ static void RenderSprites(int y)
                     continue;
                 color = Pal(256 + palette * 16 + colorIndex);
             }
+
+            screenX += sMargin;
 
             if (objMode == 2)
             {
@@ -400,14 +429,21 @@ static void ComputeWindows(int y)
         win1InY = InRange(y, v >> 8, v & 0xFF, GBA_SCREEN_H);
     }
 
-    for (x = 0; x < GBA_SCREEN_W; x++)
+    for (x = 0; x < sLineW; x++)
     {
         uint8_t mask = winout & 0x3F;
+        /* The margins take the window state of the nearest screen edge */
+        int wx = x - sMargin;
+
+        if (wx < 0)
+            wx = 0;
+        else if (wx >= GBA_SCREEN_W)
+            wx = GBA_SCREEN_W - 1;
 
         if (win0 && win0InY)
         {
             uint16_t h = PcIoRead16(IO_WIN0H);
-            if (InRange(x, h >> 8, h & 0xFF, GBA_SCREEN_W))
+            if (InRange(wx, h >> 8, h & 0xFF, GBA_SCREEN_W))
             {
                 sWindowMask[x] = winin & 0x3F;
                 continue;
@@ -416,7 +452,7 @@ static void ComputeWindows(int y)
         if (win1 && win1InY)
         {
             uint16_t h = PcIoRead16(IO_WIN1H);
-            if (InRange(x, h >> 8, h & 0xFF, GBA_SCREEN_W))
+            if (InRange(wx, h >> 8, h & 0xFF, GBA_SCREEN_W))
             {
                 sWindowMask[x] = (winin >> 8) & 0x3F;
                 continue;
@@ -506,7 +542,7 @@ static void AdvanceAffineLatches(void)
     }
 }
 
-void PcPpuRenderLine(int y, uint32_t* dst)
+static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
 {
     uint16_t dispcnt = PcIoRead16(IO_DISPCNT);
     int mode = dispcnt & 7;
@@ -532,7 +568,7 @@ void PcPpuRenderLine(int y, uint32_t* dst)
     /* Forced blank shows white */
     if (dispcnt & (1 << 7))
     {
-        for (x = 0; x < GBA_SCREEN_W; x++)
+        for (x = 0; x < sLineW; x++)
             dst[x] = 0xFFFFFFFF;
         AdvanceAffineLatches();
         return;
@@ -580,7 +616,7 @@ void PcPpuRenderLine(int y, uint32_t* dst)
 
     ComputeWindows(y);
 
-    for (x = 0; x < GBA_SCREEN_W; x++)
+    for (x = 0; x < sLineW; x++)
     {
         uint8_t mask = sWindowMask[x];
         int topLayer = LAYER_BD, secondLayer = LAYER_BD;
@@ -642,5 +678,36 @@ void PcPpuRenderLine(int y, uint32_t* dst)
         dst[x] = ToRgba(color);
     }
 
+    /* Past the edges of the room or camera area the wide view shows black */
+    for (x = 0; x < sLineW && x - sMargin < clipLeft; x++)
+        dst[x] = 0xFF000000;
+    for (x = clipRight + sMargin; x < sLineW; x++)
+        if (x >= 0)
+            dst[x] = 0xFF000000;
+
     AdvanceAffineLatches();
+}
+
+void PcPpuRenderLine(int y, uint32_t* dst)
+{
+    int barW = (gPcScreenW - GBA_SCREEN_W) / 2;
+    int x;
+
+    if (gPcWideActive)
+    {
+        sMargin = gPcWideMargin;
+        sLineW = GBA_SCREEN_W + 2 * sMargin;
+        RenderLine(y, dst, gPcWideClipLeft, gPcWideClipRight);
+        return;
+    }
+
+    /* Regular 240 pixel screen, centered between black bars */
+    sMargin = 0;
+    sLineW = GBA_SCREEN_W;
+    for (x = 0; x < barW; x++)
+    {
+        dst[x] = 0xFF000000;
+        dst[gPcScreenW - 1 - x] = 0xFF000000;
+    }
+    RenderLine(y, dst + barW, -GBA_SCREEN_W, GBA_SCREEN_W * 2);
 }

@@ -62,6 +62,19 @@ static inline void PcIoWrite16(uint32_t offset, uint16_t value) { *(uint16_t*)(g
 #define GBA_SCREEN_W 240
 #define GBA_SCREEN_H 160
 
+/* ---- Widescreen (pc_main.c) ---- */
+/* Widest output line the renderer supports */
+#define PC_MAX_SCREEN_W 400
+/* Output width: 240 plus the configured margin on both sides */
+extern int gPcScreenW;
+/* Configured margin on each side, in pixels (0 = widescreen off) */
+extern int32_t gPcWideMargin;
+/* Whether the margins are drawn this frame (gameplay only) */
+extern int gPcWideActive;
+/* Visible horizontal range in screen pixels (x = 0 is the GBA screen's left edge) */
+extern int gPcWideClipLeft;
+extern int gPcWideClipRight;
+
 /* GBA key bits (active low in KEYINPUT) */
 #define PC_KEY_A      (1 << 0)
 #define PC_KEY_B      (1 << 1)

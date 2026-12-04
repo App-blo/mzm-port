@@ -1,3 +1,4 @@
+#include "pc_widescreen.h"
 #include "particle.h"
 #include "sprites_ai/ruins_test.h"
 #include "escape.h" // Required
@@ -119,6 +120,10 @@ void ParticleCheckOnScreen(struct ParticleEffect* pParticle)
     particleX = pParticle->xPosition + ((SCREEN_SIZE_X_SUB_PIXEL - SCREEN_X_BLOCK_PADDING - 5 * BLOCK_SIZE));
     bgLeftBoundry = bgBaseX - (SCREEN_X_BLOCK_PADDING);
     bgRightBoundry = bgBaseX + (SCREEN_SIZE_X_SUB_PIXEL + SCREEN_X_BLOCK_PADDING);
+
+    // PC widescreen: particles in the side margins are on screen too
+    bgLeftBoundry -= PC_WIDE_MARGIN_SUB_PIXEL;
+    bgRightBoundry += PC_WIDE_MARGIN_SUB_PIXEL;
 
     if (bgLeftBoundry < particleX && particleX < bgRightBoundry &&
         bgBottomBoundry < particleY && particleY < bgTopBoundry)

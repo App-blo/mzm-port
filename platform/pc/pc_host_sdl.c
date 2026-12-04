@@ -108,7 +108,7 @@ int PcHostInit(void)
 
     sWindow = SDL_CreateWindow("Metroid Zero Mission PC",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        GBA_SCREEN_W * WINDOW_SCALE, GBA_SCREEN_H * WINDOW_SCALE,
+        gPcScreenW * WINDOW_SCALE, GBA_SCREEN_H * WINDOW_SCALE,
         SDL_WINDOW_RESIZABLE);
     if (sWindow == NULL)
     {
@@ -126,10 +126,10 @@ int PcHostInit(void)
     }
 
     /* Keep the 3:2 aspect ratio with black bars, integer-ish scaling */
-    SDL_RenderSetLogicalSize(sRenderer, GBA_SCREEN_W, GBA_SCREEN_H);
+    SDL_RenderSetLogicalSize(sRenderer, gPcScreenW, GBA_SCREEN_H);
 
     sTexture = SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888,
-        SDL_TEXTUREACCESS_STREAMING, GBA_SCREEN_W, GBA_SCREEN_H);
+        SDL_TEXTUREACCESS_STREAMING, gPcScreenW, GBA_SCREEN_H);
     if (sTexture == NULL)
     {
         fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
@@ -273,7 +273,7 @@ static void PcWaitForNextFrame(void)
 
 uint16_t PcHostPresent(const uint32_t* frame)
 {
-    SDL_UpdateTexture(sTexture, NULL, frame, GBA_SCREEN_W * sizeof(uint32_t));
+    SDL_UpdateTexture(sTexture, NULL, frame, gPcScreenW * sizeof(uint32_t));
     SDL_SetRenderDrawColor(sRenderer, 0, 0, 0, 255);
     SDL_RenderClear(sRenderer);
     SDL_RenderCopy(sRenderer, sTexture, NULL, NULL);

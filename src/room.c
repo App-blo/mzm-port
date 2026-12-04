@@ -1,3 +1,4 @@
+#include "pc_widescreen.h"
 #include "room.h"
 #include "dma.h"
 #include "gba.h"
@@ -667,9 +668,10 @@ void RoomSetInitialTilemap(u8 bgNumber)
 
     if (properties & BG_PROP_RLE_COMPRESSED)
     {
-        xSize = 0x15;
+        // PC widescreen: also load the columns under the side margins
+        xSize = 0x15 + 2 * PC_WIDE_MARGIN_BLOCKS;
 
-        offset = xPosition - 3;
+        offset = xPosition - 3 - PC_WIDE_MARGIN_BLOCKS;
         if (offset < 0)
             offset = 0;
 
@@ -1014,8 +1016,9 @@ void RoomUpdate(void)
         // Horizontal
         if (gScrollCounter & 1 || gCamera.xVelocity < -(HALF_BLOCK_SIZE - PIXEL_SIZE) || gCamera.xVelocity > (HALF_BLOCK_SIZE - PIXEL_SIZE))
         {
-            RoomUpdateHorizontalTilemap(QUARTER_BLOCK_SIZE);
-            RoomUpdateHorizontalTilemap(-(PIXEL_SIZE / 2));
+            // PC widescreen: the new columns are further out, past the side margins
+            RoomUpdateHorizontalTilemap(QUARTER_BLOCK_SIZE + PC_WIDE_MARGIN_BLOCKS);
+            RoomUpdateHorizontalTilemap(-(PIXEL_SIZE / 2) - PC_WIDE_MARGIN_BLOCKS);
         }
 
         // Vertical
@@ -1170,13 +1173,14 @@ void RoomUpdateVerticalTilemap(s32 offset)
             
         yPosition = properties;
 
-        properties = xPosition - 2;
+        properties = xPosition - 2 - PC_WIDE_MARGIN_BLOCKS;
         if (properties < 0)
             properties = 0;
 
         xPosition = properties;
 
-        size = 0x13;
+        // PC widescreen: rows also cover the side margins
+        size = 0x13 + 2 * PC_WIDE_MARGIN_BLOCKS;
         if (gBgPointersAndDimensions.backgrounds[i].width < size)
             size = gBgPointersAndDimensions.backgrounds[i].width;
 
