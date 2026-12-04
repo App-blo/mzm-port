@@ -119,11 +119,13 @@ void PcRunFrame(void)
     PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));
 
     sFrameCount++;
+    PcSaveFrame();
     if (getenv("MZM_TRACE") && sFrameCount % 30 == 0)
         fprintf(stderr, "frame %u\n", sFrameCount);
 
     if (PcHostShouldQuit())
     {
+        PcSaveFlush();
         PcHostShutdown();
         exit(0);
     }
@@ -143,6 +145,7 @@ int main(int argc, char** argv)
         return 1;
 
     PcIoWrite16(IO_KEYINPUT, 0x3FF);
+    PcSaveInit(PcHostBaseDir());
 
     /* crt0 restarts agbmain whenever it returns (game reset) */
     while (1)

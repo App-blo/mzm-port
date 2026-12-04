@@ -46,6 +46,15 @@ static void PcToggleFullscreen(void)
     SDL_SetWindowFullscreen(sWindow, sFullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 }
 
+const char* PcHostBaseDir(void)
+{
+    static char* sBasePath;
+
+    if (sBasePath == NULL)
+        sBasePath = SDL_GetBasePath();
+    return sBasePath != NULL ? sBasePath : "";
+}
+
 int PcHostInit(void)
 {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)

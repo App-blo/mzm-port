@@ -108,13 +108,19 @@ static void PcWriteBmp(const char* path, const uint32_t* frame)
     fclose(f);
 }
 
+const char* PcHostBaseDir(void)
+{
+    return "";
+}
+
 int PcHostInit(void)
 {
     const char* frames = getenv("MZM_FRAMES");
 
     if (frames)
         sMaxFrames = (uint32_t)strtoul(frames, NULL, 10);
-    system("mkdir -p build/shots");
+    if (system("mkdir -p build/shots") != 0)
+        fprintf(stderr, "headless: could not create build/shots\n");
     return 1;
 }
 

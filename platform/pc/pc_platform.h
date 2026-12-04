@@ -86,8 +86,15 @@ void PcPpuRenderLine(int y, uint32_t* dst);
 /* ---- Frame driver (pc_main.c) ---- */
 void PcRunFrame(void);
 
+/* ---- Battery save (pc_save.c) ---- */
+void PcSaveInit(const char* exeDir);
+void PcSaveFrame(void);
+void PcSaveFlush(void);
+
 /* ---- Host backend (pc_host_sdl.c / pc_host_headless.c) ---- */
 int PcHostInit(void);
+/* Folder of the executable with a trailing separator, or "" */
+const char* PcHostBaseDir(void);
 /* Presents a finished 240x160 frame, returns the GBA key state (1 = pressed) */
 uint16_t PcHostPresent(const uint32_t* frame);
 int PcHostShouldQuit(void);
