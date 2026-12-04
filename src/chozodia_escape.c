@@ -67,10 +67,14 @@ static void ChozodiaEscapeHBlank(void)
 static void ChozodiaEscapeSetHBlank(void)
 {
     // Transfer code to RAM
+#ifdef PLATFORM_PC
+    CallbackSetHblank(ChozodiaEscapeHBlank);
+#else
     DMA3_COPY_16(ChozodiaEscapeHBlank, CHOZODIA_ESCAPE_DATA.hblankCode, 0x20);
     
     // Set pointer
     CallbackSetHblank((Func_T)(CHOZODIA_ESCAPE_DATA.hblankCode + 1));
+#endif // PLATFORM_PC
 }
 
 /**

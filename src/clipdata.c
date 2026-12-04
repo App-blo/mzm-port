@@ -26,7 +26,12 @@ void ClipdataSetupCode(void)
     DMA3_COPY_16(ClipdataConvertToCollision + 1, gNonGameplayRam.inGame.clipdataCode, sizeof(gNonGameplayRam.inGame.clipdataCode) / 2);
 
     // Set pointer
+#ifdef PLATFORM_PC
+    // Code copied to RAM can only run on the GBA, call the function directly
+    gClipdataCodePointer = (ClipFunc_T)ClipdataConvertToCollision;
+#else
     gClipdataCodePointer = (ClipFunc_T)(gNonGameplayRam.inGame.clipdataCode + 1);
+#endif // PLATFORM_PC
 }
 
 /**
