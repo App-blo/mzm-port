@@ -22,6 +22,9 @@ extern s32 gPcWideMargin;
 extern s32 gPcViewLimitLeft;
 extern s32 gPcViewLimitRight;
 
+// Number of OAM slots used by the HUD (the first ones), drawn even past those limits
+extern s32 gPcHudOamCount;
+
 #define PC_WIDE_MARGIN (gPcWideMargin)
 #define PC_WIDE_MARGIN_SUB_PIXEL (gPcWideMargin * PIXEL_SIZE)
 // Extra blocks to keep loaded on each side (a block is 16 pixels)

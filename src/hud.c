@@ -219,6 +219,10 @@ void HudUpdateOam(void)
     }
 
     gNextOamSlot = oamSlot;
+#ifdef PLATFORM_PC
+    // The renderer keeps these slots visible over the black past the edges of the room
+    gPcHudOamCount = oamSlot;
+#endif
 }
 
 /**

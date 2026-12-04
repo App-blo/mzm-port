@@ -252,8 +252,9 @@ void ScrollProcess(struct Coordinates* pCoords)
     screenY = gCamera.yPosition;
 
     // PC widescreen: the side margins may show the current scrolls, or the whole room outside them
-    PC_SET_VIEW_LIMITS(BLOCK_TO_SUB_PIXEL(SCREEN_X_PADDING),
-        BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width - SCREEN_X_PADDING));
+#ifdef PLATFORM_PC
+    PC_SET_VIEW_LIMITS(0, BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width));
+#endif
 
     // Check for first scroll
     pScroll = gCurrentScrolls;
@@ -262,7 +263,14 @@ void ScrollProcess(struct Coordinates* pCoords)
         // Get positions
         screenX = ScrollProcessX(pScroll, pCoords);
         screenY = ScrollProcessY(pScroll, pCoords);
-        PC_SET_VIEW_LIMITS(pScroll->xStart, pScroll->xEnd);
+#ifdef PLATFORM_PC
+        {
+            s32 viewLeft, viewRight;
+
+            ScrollPcGetViewLimits(pScroll, &viewLeft, &viewRight);
+            PC_SET_VIEW_LIMITS(viewLeft, viewRight);
+        }
+#endif
     }
 
     // Check for second scroll
@@ -270,15 +278,20 @@ void ScrollProcess(struct Coordinates* pCoords)
     if (pScroll->within != SCROLL_NOT_WITHIN_FLAG)
     {
 #ifdef PLATFORM_PC
-        // Between two scrolls, both are visible
-        if (gCurrentScrolls[0].within != SCROLL_NOT_WITHIN_FLAG)
         {
-            PC_SET_VIEW_LIMITS(gPcViewLimitLeft < pScroll->xStart ? gPcViewLimitLeft : pScroll->xStart,
-                gPcViewLimitRight > pScroll->xEnd ? gPcViewLimitRight : pScroll->xEnd);
-        }
-        else
-        {
-            PC_SET_VIEW_LIMITS(pScroll->xStart, pScroll->xEnd);
+            s32 viewLeft, viewRight;
+
+            // Between two scrolls, both are visible
+            ScrollPcGetViewLimits(pScroll, &viewLeft, &viewRight);
+            if (gCurrentScrolls[0].within != SCROLL_NOT_WITHIN_FLAG)
+            {
+                PC_SET_VIEW_LIMITS(gPcViewLimitLeft < viewLeft ? gPcViewLimitLeft : viewLeft,
+                    gPcViewLimitRight > viewRight ? gPcViewLimitRight : viewRight);
+            }
+            else
+            {
+                PC_SET_VIEW_LIMITS(viewLeft, viewRight);
+            }
         }
 #endif
 
@@ -372,16 +385,45 @@ void ScrollScreen(u16 screenX, u16 screenY)
  * @param pCoords Coordinates pointer
  * @return s32 Screen X
  */
+#ifdef PLATFORM_PC
+/**
+ * @brief PC widescreen: horizontal area the margins may show for a scroll
+ *
+ * Every room has a border of SCREEN_X_PADDING blocks that the camera never shows on GBA. Where a
+ * scroll ends at the edge of the room, the margins can show that border (it holds the door
+ * frames and walls), so the camera does not have to move and doors stay where they are on GBA.
+ * Elsewhere the scroll edge hides other parts of the room and the margins stop there.
+ *
+ * @param pScroll Scroll pointer
+ * @param pLeft Left limit (world sub-pixels)
+ * @param pRight Right limit (world sub-pixels)
+ */
+void ScrollPcGetViewLimits(struct Scroll* pScroll, s32* pLeft, s32* pRight)
+{
+    s32 roomRight = BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width);
+
+    *pLeft = pScroll->xStart <= SCREEN_X_BLOCK_PADDING ? 0 : pScroll->xStart;
+    *pRight = pScroll->xEnd >= roomRight - SCREEN_X_BLOCK_PADDING ? roomRight : pScroll->xEnd;
+}
+#endif
+
 s32 ScrollProcessX(struct Scroll* pScroll, struct Coordinates* pCoords)
 {
 #ifdef PLATFORM_PC
     if (PC_WIDE_MARGIN != 0)
     {
-        // Widescreen: same as below, but the wide view (screen plus margins) stays in the scroll.
-        // A scroll narrower than the wide view is centered
-        s32 left = pScroll->xStart + PC_WIDE_MARGIN_SUB_PIXEL;
-        s32 right = pScroll->xEnd - SCREEN_SIZE_X_SUB_PIXEL - PC_WIDE_MARGIN_SUB_PIXEL;
+        // Widescreen: same as below, but the margins stay inside the visible area of the scroll
+        // (see ScrollPcGetViewLimits). A scroll narrower than the wide view is centered
+        s32 viewLeft, viewRight, left, right;
         s32 target = pCoords->x - SCROLL_X_ANCHOR;
+
+        ScrollPcGetViewLimits(pScroll, &viewLeft, &viewRight);
+        left = viewLeft + PC_WIDE_MARGIN_SUB_PIXEL;
+        if (left < pScroll->xStart)
+            left = pScroll->xStart;
+        right = viewRight - SCREEN_SIZE_X_SUB_PIXEL - PC_WIDE_MARGIN_SUB_PIXEL;
+        if (right > pScroll->xEnd - SCREEN_SIZE_X_SUB_PIXEL)
+            right = pScroll->xEnd - SCREEN_SIZE_X_SUB_PIXEL;
 
         if (left > right)
             return (pScroll->xStart + pScroll->xEnd - SCREEN_SIZE_X_SUB_PIXEL) / 2;
@@ -860,17 +902,26 @@ void ScrollWithNoScrollsX(struct Coordinates* pCoords)
     offsetX = gScreenXOffset;
 
 #ifdef PLATFORM_PC
-    PC_SET_VIEW_LIMITS(SCREEN_X_BLOCK_PADDING,
-        BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width) - SCREEN_X_BLOCK_PADDING);
+    // Widescreen: the margins may show the room's border (see ScrollPcGetViewLimits)
+    PC_SET_VIEW_LIMITS(0, BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width));
 
     if (PC_WIDE_MARGIN != 0)
     {
-        // Widescreen: same limits as below, moved in by the margins so the wide view stays in the
-        // room. A room narrower than the wide view is centered
-        s32 left = SCREEN_X_BLOCK_PADDING + PC_WIDE_MARGIN_SUB_PIXEL;
+        // Same limits as below, moved in only if the margins are wider than the room's border.
+        // A room narrower than the wide view is centered
+        s32 left = PC_WIDE_MARGIN_SUB_PIXEL;
         s32 right = BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width) -
-            SCREEN_X_BLOCK_PADDING - SCREEN_SIZE_X_SUB_PIXEL - PC_WIDE_MARGIN_SUB_PIXEL;
+            SCREEN_SIZE_X_SUB_PIXEL - PC_WIDE_MARGIN_SUB_PIXEL;
         s32 target = xPosition - SCROLL_X_ANCHOR + offsetX;
+
+        if (left < SCREEN_X_BLOCK_PADDING)
+            left = SCREEN_X_BLOCK_PADDING;
+        if (right > BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width) -
+            SCREEN_X_BLOCK_PADDING - SCREEN_SIZE_X_SUB_PIXEL)
+        {
+            right = BLOCK_TO_SUB_PIXEL(gBgPointersAndDimensions.backgrounds[1].width) -
+                SCREEN_X_BLOCK_PADDING - SCREEN_SIZE_X_SUB_PIXEL;
+        }
 
         if (left > right)
             xOffset = (left + right) / 2;

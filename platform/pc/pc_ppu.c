@@ -27,6 +27,9 @@ static uint16_t sObjLine[PC_MAX_SCREEN_W];
 static uint8_t sObjPrio[PC_MAX_SCREEN_W];
 static uint8_t sObjSemi[PC_MAX_SCREEN_W];
 static uint8_t sObjWindow[PC_MAX_SCREEN_W];
+/* The sprite pixel comes from a HUD slot / the final pixel is a HUD pixel */
+static uint8_t sObjHud[PC_MAX_SCREEN_W];
+static uint8_t sTopIsHud[PC_MAX_SCREEN_W];
 static uint8_t sWindowMask[PC_MAX_SCREEN_W];
 
 /* Pixels drawn left of screen x 0 on the current line, and the line width */
@@ -383,6 +386,7 @@ static void RenderSprites(int y)
             sObjLine[screenX] = color | PIXEL_OPAQUE;
             sObjPrio[screenX] = (uint8_t)priority;
             sObjSemi[screenX] = objMode == 1;
+            sObjHud[screenX] = i < gPcHudOamCount;
         }
     }
 }
@@ -611,6 +615,7 @@ static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
     memset(sObjLine, 0, sizeof(sObjLine));
     memset(sObjSemi, 0, sizeof(sObjSemi));
     memset(sObjWindow, 0, sizeof(sObjWindow));
+    memset(sObjHud, 0, sizeof(sObjHud));
     if (dispcnt & (1 << 12))
         RenderSprites(y);
 
@@ -676,13 +681,15 @@ static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
         }
 
         dst[x] = ToRgba(color);
+        sTopIsHud[x] = topLayer == LAYER_OBJ && sObjHud[x];
     }
 
-    /* Past the edges of the room or camera area the wide view shows black */
+    /* Past the edges of the room or camera area the wide view shows black, except the HUD */
     for (x = 0; x < sLineW && x - sMargin < clipLeft; x++)
-        dst[x] = 0xFF000000;
+        if (!sTopIsHud[x])
+            dst[x] = 0xFF000000;
     for (x = clipRight + sMargin; x < sLineW; x++)
-        if (x >= 0)
+        if (x >= 0 && !sTopIsHud[x])
             dst[x] = 0xFF000000;
 
     AdvanceAffineLatches();

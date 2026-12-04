@@ -7,6 +7,9 @@
 void ScrollProcess(struct Coordinates* pCoords);
 void ScrollScreen(u16 screenX, u16 screenY);
 s32 ScrollProcessX(struct Scroll* pScroll, struct Coordinates* pCoords);
+#ifdef PLATFORM_PC
+void ScrollPcGetViewLimits(struct Scroll* pScroll, s32* pLeft, s32* pRight);
+#endif
 s32 ScrollProcessY(struct Scroll* pScroll, struct Coordinates* pCoords);
 void ScrollLoad(void);
 void ScrollUpdateCurrent(struct Coordinates* pCoords);

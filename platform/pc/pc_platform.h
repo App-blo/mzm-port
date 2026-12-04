@@ -74,6 +74,8 @@ extern int gPcWideActive;
 /* Visible horizontal range in screen pixels (x = 0 is the GBA screen's left edge) */
 extern int gPcWideClipLeft;
 extern int gPcWideClipRight;
+/* The first OAM slots belong to the HUD, which stays visible past those limits */
+extern int32_t gPcHudOamCount;
 
 /* GBA key bits (active low in KEYINPUT) */
 #define PC_KEY_A      (1 << 0)

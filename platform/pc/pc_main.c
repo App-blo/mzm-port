@@ -64,6 +64,8 @@ int gPcWideClipRight;
 /* Horizontal area the camera may show, in world sub-pixels, written by the game's scroll code */
 int32_t gPcViewLimitLeft = -0x10000;
 int32_t gPcViewLimitRight = 0x10000;
+/* OAM slots used by the HUD, written by the game's HUD code */
+int32_t gPcHudOamCount;
 
 extern uint16_t gBg1XPosition;
 /* pc_game_hooks.c */
