@@ -10,12 +10,16 @@ BUILD_DIR := build/pc_$(TARGET)
 
 ifeq ($(TARGET),win32)
 	CC := i686-w64-mingw32-gcc
+	AS := i686-w64-mingw32-as
+	SOUND_ASM_FLAGS := --underscore
 	EXE := mzm.exe
 	PLATFORM_LIBS := -lmingw32 -lSDL2main -lSDL2 -mwindows -Wl,--disable-dynamicbase -Wl,--image-base=0x400000
 	SDL_CFLAGS := -Iplatform/pc/sdl2/i686-w64-mingw32/include/SDL2 -Dmain=SDL_main
 	SDL_LDFLAGS := -Lplatform/pc/sdl2/i686-w64-mingw32/lib
 else
 	CC := gcc -m32
+	AS := as --32
+	SOUND_ASM_FLAGS :=
 	EXE := mzm
 	PLATFORM_LIBS := $(shell pkg-config --libs sdl2 2>/dev/null) -lm
 	SDL_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null)
@@ -63,14 +67,25 @@ PREPROC_SRC := $(shell grep -l "INCTEXT\|SHIFT_JIS" $(GAME_SRC))
 PLAT_SRC := $(wildcard platform/pc/*.c)
 
 GAME_OBJ := $(GAME_SRC:%.c=$(BUILD_DIR)/%.o)
+
+# Song data (ARM assembly), converted for the host assembler. Same order as linker.ld.
+SOUND_SRC := sound/voice_groups.s sound/programmable_wave_data.s sound/sound_entries.s 	sound/tracks/track_0.s sound/direct_sound_data.s sound/track_data.s
+SOUND_OBJ := $(SOUND_SRC:%.s=$(BUILD_DIR)/%.o)
+SOUND_DEPS := $(wildcard sound/tracks/*.s sound/voicegroups/*.inc) sound/m_play_def.s asm/music_voice.inc
 PLAT_OBJ := $(PLAT_SRC:%.c=$(BUILD_DIR)/%.o)
 
 all: $(EXE)
 
-$(EXE): $(GAME_OBJ) $(PLAT_OBJ)
+$(EXE): $(GAME_OBJ) $(SOUND_OBJ) $(PLAT_OBJ)
 	@echo "  LD $@"
 	@$(CC) $(if $(filter win32,$(TARGET)),,-no-pie) -o $@ $^ $(DEFSYMS) $(SDL_LDFLAGS) $(PLATFORM_LIBS)
 	@$(if $(filter win32,$(TARGET)),cp platform/pc/sdl2/i686-w64-mingw32/bin/SDL2.dll .,true)
+
+$(BUILD_DIR)/sound/%.o: sound/%.s $(SOUND_DEPS) platform/pc/sound_asm.py
+	@mkdir -p $(dir $@)
+	@echo "  AS $<"
+	@$(PYTHON) platform/pc/sound_asm.py $< $(BUILD_DIR)/sound/$*.x86.s $(SOUND_ASM_FLAGS)
+	@$(AS) $(BUILD_DIR)/sound/$*.x86.s -o $@
 
 $(BUILD_DIR)/platform/%.o: platform/%.c $(wildcard platform/pc/*.h)
 	@mkdir -p $(dir $@)

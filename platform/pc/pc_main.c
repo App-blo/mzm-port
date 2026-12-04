@@ -114,6 +114,7 @@ void PcRunFrame(void)
     PcIoWrite16(IO_VCOUNT, 0);
     PcIoWrite16(IO_DISPSTAT, PcIoRead16(IO_DISPSTAT) & ~(DISPSTAT_IN_VBLANK | DISPSTAT_IN_HBLANK));
 
+    PcAudioFrame();
     keys = PcHostPresent(sFrameBuffer);
     /* KEYINPUT is active low */
     PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));

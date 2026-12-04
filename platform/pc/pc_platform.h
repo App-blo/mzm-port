@@ -83,6 +83,10 @@ void PcDmaOnHBlank(void);
 /* Renders one scanline of the current GBA state into dst (ABGR8888, 240 pixels) */
 void PcPpuRenderLine(int y, uint32_t* dst);
 
+/* ---- Sound output (pc_audio.c) ---- */
+/* Mixes one frame of audio and queues it on the host */
+void PcAudioFrame(void);
+
 /* ---- Frame driver (pc_main.c) ---- */
 void PcRunFrame(void);
 
@@ -97,6 +101,8 @@ int PcHostInit(void);
 const char* PcHostBaseDir(void);
 /* Presents a finished 240x160 frame, returns the GBA key state (1 = pressed) */
 uint16_t PcHostPresent(const uint32_t* frame);
+/* Queues interleaved stereo 16-bit samples at 48 kHz */
+void PcHostQueueAudio(const int16_t* samples, int frames);
 int PcHostShouldQuit(void);
 void PcHostShutdown(void);
 

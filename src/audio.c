@@ -24,6 +24,15 @@ static void unk_2030(struct PsgSoundData* pSound, struct TrackVariables* pVariab
 
 static u16 GetNoteDelay(struct TrackVariables* pVariables, u8 param_2, u8 param_3);
 
+#ifdef PLATFORM_PC
+// On GBA, accessing a released channel's NULL variables reads the BIOS and ignores writes.
+// On PC those accesses go to this zeroed stand-in instead of crashing.
+static struct TrackVariables sPcNullVariables;
+#define PC_VARIABLES(ptr) ((ptr) != NULL ? (ptr) : &sPcNullVariables)
+#else
+#define PC_VARIABLES(ptr) (ptr)
+#endif
+
 /**
  * @brief 10c4 | 394 | To document
  * 
@@ -145,7 +154,7 @@ void UpdateMusic(void)
             continue;
 
         gMusicInfo.currentSoundChannel++;
-        pVariables = pChannel->pVariables;
+        pVariables = PC_VARIABLES(pChannel->pVariables);
 
         while (pChannel->unk_13 != 0)
         {
@@ -309,7 +318,7 @@ void UpdatePsgSounds(void)
         {
             if (pSound->unk_F & 0x2)
             {
-                pVariables = pSound->pVariables;
+                pVariables = PC_VARIABLES(pSound->pVariables);
 
                 pSound->unk_A = pVariables->unk_F;
                 pSound->unk_B = pVariables->volume;
@@ -343,14 +352,14 @@ void UpdatePsgSounds(void)
 
             if (pSound->unk_F & 0x10)
             {
-                if (pSound->pVariables->unk_6 != pSound->unk_C)
+                if (PC_VARIABLES(pSound->pVariables)->unk_6 != pSound->unk_C)
                 {
-                    pSound->pVariables->unk_6 = pSound->unk_C;
+                    PC_VARIABLES(pSound->pVariables)->unk_6 = pSound->unk_C;
                     unk_4f10(pSound->pVariables);
                 }
 
-                pSound->unk_2 = (pSound->pVariables->unk_8 * (pSound->unk_A + 1)) >> 7;
-                pSound->unk_3 = (pSound->pVariables->unk_9 * (pSound->unk_A + 1)) >> 7;
+                pSound->unk_2 = (PC_VARIABLES(pSound->pVariables)->unk_8 * (pSound->unk_A + 1)) >> 7;
+                pSound->unk_3 = (PC_VARIABLES(pSound->pVariables)->unk_9 * (pSound->unk_A + 1)) >> 7;
 
                 pSound->unk_1A = (pSound->unk_2 + pSound->unk_3) >> 4;
                 pSound->unk_1B = (pSound->unk_1A * pSound->envelope.sustain + 0xF) >> 4;
@@ -1303,6 +1312,10 @@ static void unk_2030(struct PsgSoundData* pSound, struct TrackVariables* pVariab
         var_0 = 0;
 
     pSound->maybe_noteDelay = GetNoteDelay(pVariables, var_0, pVariables->unk_18);
+#ifdef PLATFORM_PC
+    // On GBA a write through a NULL pointer lands harmlessly in the BIOS area
+    if (pSound->pVariables != NULL)
+#endif
     pSound->pVariables->pSoundPsg = NULL;
     pSound->pVariables = pVariables;
     pSound->unk_F |= 2;

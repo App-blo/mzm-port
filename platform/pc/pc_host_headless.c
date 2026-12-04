@@ -5,6 +5,7 @@
  *   MZM_FRAMES=N           quit after N frames (default 600)
  *   MZM_SHOTS=a,b,c        save build/shots/frame_XXXXX.bmp at those frames
  *   MZM_INPUT=f:keys,...   from frame f hold keys (letters A B S=start E=select U D L R l r), e.g. 300:S,310:
+ *   MZM_WAV=path           record the audio output to a 48 kHz stereo WAV file
  */
 #ifdef PC_NO_SDL
 #include <stdio.h>
@@ -15,6 +16,35 @@
 static uint32_t sFrame;
 static uint32_t sMaxFrames = 600;
 static uint16_t sKeys;
+static FILE* sWav;
+static uint32_t sWavBytes;
+
+static void PcWriteWavHeader(void)
+{
+    uint8_t h[44] = { 'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ',
+                      16, 0, 0, 0, 1, 0, 2, 0 };
+    uint32_t value;
+
+    value = 36 + sWavBytes;  memcpy(&h[4], &value, 4);
+    value = 48000;           memcpy(&h[24], &value, 4);
+    value = 48000 * 4;       memcpy(&h[28], &value, 4);
+    h[32] = 4;
+    h[34] = 16;
+    memcpy(&h[36], "data", 4);
+    memcpy(&h[40], &sWavBytes, 4);
+
+    fseek(sWav, 0, SEEK_SET);
+    fwrite(h, 1, sizeof(h), sWav);
+    fseek(sWav, 0, SEEK_END);
+}
+
+void PcHostQueueAudio(const int16_t* samples, int frames)
+{
+    if (sWav == NULL)
+        return;
+    fwrite(samples, 4, frames, sWav);
+    sWavBytes += frames * 4;
+}
 
 static int PcFrameInList(const char* list, uint32_t frame)
 {
@@ -119,6 +149,12 @@ int PcHostInit(void)
 
     if (frames)
         sMaxFrames = (uint32_t)strtoul(frames, NULL, 10);
+    if (getenv("MZM_WAV"))
+    {
+        sWav = fopen(getenv("MZM_WAV"), "wb");
+        if (sWav)
+            PcWriteWavHeader();
+    }
     if (system("mkdir -p build/shots") != 0)
         fprintf(stderr, "headless: could not create build/shots\n");
     return 1;
@@ -171,5 +207,10 @@ int PcHostShouldQuit(void)
 void PcHostShutdown(void)
 {
     printf("headless: ran %u frames\n", sFrame);
+    if (sWav)
+    {
+        PcWriteWavHeader();
+        fclose(sWav);
+    }
 }
 #endif /* PC_NO_SDL */

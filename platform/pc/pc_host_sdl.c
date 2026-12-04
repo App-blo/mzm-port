@@ -21,6 +21,47 @@ static SDL_GameController* sController;
 static int sQuit;
 static int sFullscreen;
 static uint64_t sNextFrameTime;
+static SDL_AudioDeviceID sAudioDevice;
+
+#define AUDIO_RATE 48000
+/* Queued audio above this many bytes (~6 frames) is dropped, so latency stays low */
+#define AUDIO_MAX_QUEUED (AUDIO_RATE / 60 * 4 * 6)
+
+static void PcOpenAudio(void)
+{
+    SDL_AudioSpec want, have;
+
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+    {
+        fprintf(stderr, "audio: SDL_INIT_AUDIO failed: %s\n", SDL_GetError());
+        return;
+    }
+
+    SDL_zero(want);
+    want.freq = AUDIO_RATE;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    want.samples = 512;
+    sAudioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (sAudioDevice == 0)
+    {
+        fprintf(stderr, "audio: could not open a device: %s\n", SDL_GetError());
+        return;
+    }
+    SDL_PauseAudioDevice(sAudioDevice, 0);
+}
+
+void PcHostQueueAudio(const int16_t* samples, int frames)
+{
+    if (sAudioDevice == 0)
+        return;
+
+    /* Fast forward or a hitch piled up audio: drop it instead of lagging behind */
+    if (SDL_GetQueuedAudioSize(sAudioDevice) > AUDIO_MAX_QUEUED)
+        SDL_ClearQueuedAudio(sAudioDevice);
+
+    SDL_QueueAudio(sAudioDevice, samples, (Uint32)frames * 4);
+}
 
 static void PcOpenController(void)
 {
@@ -96,6 +137,7 @@ int PcHostInit(void)
     }
 
     PcOpenController();
+    PcOpenAudio();
     sNextFrameTime = SDL_GetPerformanceCounter();
     return 1;
 }
@@ -252,6 +294,8 @@ void PcHostShutdown(void)
 {
     if (sController != NULL)
         SDL_GameControllerClose(sController);
+    if (sAudioDevice != 0)
+        SDL_CloseAudioDevice(sAudioDevice);
     SDL_DestroyTexture(sTexture);
     SDL_DestroyRenderer(sRenderer);
     SDL_DestroyWindow(sWindow);
