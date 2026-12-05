@@ -1051,6 +1051,10 @@ extern const u16 sSpanishText_Story_Defeat[];
 
 extern const u16** sLocationTextPointers[LANGUAGE_COUNT];
 extern const u16** sMessageTextPointers[LANGUAGE_COUNT];
+#ifdef PLATFORM_PC
+// Messages of the plasma beam, gravity suit and space jump when they are known (randomizer)
+extern const u16* const sPcKnownItemMessages[LANGUAGE_COUNT][3];
+#endif // PLATFORM_PC
 extern const u16** sFileScreenTextPointers[LANGUAGE_COUNT];
 
 extern const u16* sJapaneseTextPointers_Description[DESCRIPTION_TEXT_COUNT];

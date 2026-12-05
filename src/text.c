@@ -2,6 +2,9 @@
 #include "dma.h"
 #include "gba.h"
 #include "macros.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 
 #include "data/text_data.h"
 #include "data/shortcut_pointers.h"
@@ -768,6 +771,29 @@ void TextDrawLocation(u8 locationText, u8 gfxSlot)
 }
 
 /**
+ * @brief Gets the text of a message. PC: in a random game, the unknown items are named
+ *
+ * @param messageId Message ID
+ * @return const u16* Text
+ */
+static const u16* TextGetMessageText(u8 messageId)
+{
+#ifdef PLATFORM_PC
+    if (PcRandoUnknownItemsUsable() && gLanguage >= 0 && gLanguage < LANGUAGE_COUNT)
+    {
+        if (messageId == MESSAGE_UKNOWN_ITEM_PLASMA)
+            return sPcKnownItemMessages[gLanguage][0];
+        if (messageId == MESSAGE_UNKNOWN_ITEM_GRAVITY)
+            return sPcKnownItemMessages[gLanguage][1];
+        if (messageId == MESSAGE_UNKNOWN_ITEM_SPACE_JUMP)
+            return sPcKnownItemMessages[gLanguage][2];
+    }
+#endif // PLATFORM_PC
+
+    return sMessageTextPointers[gLanguage][messageId];
+}
+
+/**
  * @brief 6f0a8 | 1b0 | To document
  * 
  * @param textId Message ID
@@ -818,7 +844,7 @@ u8 unk_6f0a8(u8 textId, u8 gfxSlot, u8 param_3)
 
             for (; i != 0; i--)
             {
-                switch (TextProcessCurrentMessage(&gCurrentMessage, sMessageTextPointers[gLanguage][gCurrentMessage.messageId],
+                switch (TextProcessCurrentMessage(&gCurrentMessage, TextGetMessageText(gCurrentMessage.messageId),
                     VRAM_BASE + 0x14000 + gCurrentMessage.gfxSlot * 0x800 + gCurrentMessage.line * 0x800))
                 {
                     case TEXT_STATE_ENDED:
@@ -911,7 +937,7 @@ u8 TextProcessMessageBanner(void)
             while (i != 0)
             {
                 switch (TextProcessCurrentMessage(&gCurrentMessage,
-                    sMessageTextPointers[gLanguage][gCurrentMessage.messageId],
+                    TextGetMessageText(gCurrentMessage.messageId),
                     VRAM_BASE + 0x14000 + gCurrentMessage.gfxSlot * 0x800 + gCurrentMessage.line * 0x800))
                 {
                     case TEXT_STATE_ENDED:

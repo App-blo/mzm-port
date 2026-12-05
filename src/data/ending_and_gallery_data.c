@@ -5375,6 +5375,37 @@ const struct CreditsEntry sCredits[308] = {
         .type = CREDIT_LINE_TYPE_BLANK,
         .text = ""
     },
+#ifdef PLATFORM_PC
+    // PC port: the randomizer is based on MZMR (MIT license, platform/pc/MZMR_LICENSE.txt)
+    [283] = {
+        .type = CREDIT_LINE_TYPE_BLUE,
+        .text = "RANDOMIZER"
+    },
+    [284] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [285] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [286] = {
+        .type = CREDIT_LINE_TYPE_WHITE_BIG,
+        .text = "MZMR by biospark"
+    },
+    [287] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [288] = {
+        .type = CREDIT_LINE_TYPE_WHITE_BIG,
+        .text = "Item logic by Dragonfangs"
+    },
+    [289] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+#else // !PLATFORM_PC
     [283] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = ""
@@ -5403,6 +5434,7 @@ const struct CreditsEntry sCredits[308] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = ""
     },
+#endif // PLATFORM_PC
     [290] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = ""
@@ -6376,6 +6408,37 @@ const struct CreditsEntry sCredits[245] = {
         .type = CREDIT_LINE_TYPE_BLANK,
         .text = ""
     },
+#ifdef PLATFORM_PC
+    // PC port: the randomizer is based on MZMR (MIT license, platform/pc/MZMR_LICENSE.txt)
+    [224] = {
+        .type = CREDIT_LINE_TYPE_BLUE,
+        .text = "RANDOMIZER"
+    },
+    [225] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [226] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [227] = {
+        .type = CREDIT_LINE_TYPE_WHITE_BIG,
+        .text = "MZMR by biospark"
+    },
+    [228] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [229] = {
+        .type = CREDIT_LINE_TYPE_WHITE_BIG,
+        .text = "Item logic by Dragonfangs"
+    },
+    [230] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+#else // !PLATFORM_PC
     [224] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = "               "
@@ -6404,6 +6467,7 @@ const struct CreditsEntry sCredits[245] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = ""
     },
+#endif // PLATFORM_PC
     [231] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = "               "
@@ -7341,6 +7405,37 @@ const struct CreditsEntry sCredits[240] = {
         .type = CREDIT_LINE_TYPE_BLANK,
         .text = "               "
     },
+#ifdef PLATFORM_PC
+    // PC port: the randomizer is based on MZMR (MIT license, platform/pc/MZMR_LICENSE.txt)
+    [219] = {
+        .type = CREDIT_LINE_TYPE_BLUE,
+        .text = "RANDOMIZER"
+    },
+    [220] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [221] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [222] = {
+        .type = CREDIT_LINE_TYPE_WHITE_BIG,
+        .text = "MZMR by biospark"
+    },
+    [223] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+    [224] = {
+        .type = CREDIT_LINE_TYPE_WHITE_BIG,
+        .text = "Item logic by Dragonfangs"
+    },
+    [225] = {
+        .type = CREDIT_LINE_TYPE_BLANK,
+        .text = ""
+    },
+#else // !PLATFORM_PC
     [219] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = ""
@@ -7369,6 +7464,7 @@ const struct CreditsEntry sCredits[240] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = ""
     },
+#endif // PLATFORM_PC
     [226] = {
         .type = CREDIT_LINE_TYPE_WHITE_BIG,
         .text = "               "

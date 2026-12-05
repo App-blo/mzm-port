@@ -1070,6 +1070,45 @@ const u16** sLocationTextPointers[LANGUAGE_COUNT] = {
 #endif // REGION_EU
 };
 
+
+#ifdef PLATFORM_PC
+/*
+ * PC randomizer: in a random game the unknown items are known as soon as they are collected,
+ * so their messages say what they are
+ */
+const u16 sPcJapaneseText_Message_KnownPlasma[] = INCTEXT("{GAP(47)}{COLOR(5)}PLASMA BEAM プラズマビーム\n{GAP(110)}");
+const u16 sPcJapaneseText_Message_KnownGravity[] = INCTEXT("{GAP(42)}{COLOR(5)}GRAVITY SUIT グラビティスーツ\n{GAP(110)}");
+const u16 sPcJapaneseText_Message_KnownSpaceJump[] = INCTEXT("{GAP(46)}{COLOR(5)}SPACE JUMP スペースジャンプ\n{GAP(110)}");
+const u16 sPcHiraganaText_Message_KnownPlasma[] = INCTEXT("{GAP(82)}{COLOR(5)}プラズマビーム\n{GAP(110)}");
+const u16 sPcHiraganaText_Message_KnownGravity[] = INCTEXT("{GAP(78)}{COLOR(5)}グラビティスーツ\n{GAP(110)}");
+const u16 sPcHiraganaText_Message_KnownSpaceJump[] = INCTEXT("{GAP(78)}{COLOR(5)}スペースジャンプ\n{GAP(110)}");
+const u16 sPcEnglishText_Message_KnownPlasma[] = INCTEXT("{GAP(82)}{COLOR(5)}Plasma Beam\n{GAP(110)}");
+const u16 sPcEnglishText_Message_KnownGravity[] = INCTEXT("{GAP(82)}{COLOR(5)}Gravity Suit\n{GAP(110)}");
+const u16 sPcEnglishText_Message_KnownSpaceJump[] = INCTEXT("{GAP(84)}{COLOR(5)}Space Jump\n{GAP(110)}");
+const u16 sPcGermanText_Message_KnownPlasma[] = INCTEXT("{GAP(82)}{COLOR(5)}Plasma Beam\n{GAP(110)}");
+const u16 sPcGermanText_Message_KnownGravity[] = INCTEXT("{GAP(82)}{COLOR(5)}Gravity Suit\n{GAP(110)}");
+const u16 sPcGermanText_Message_KnownSpaceJump[] = INCTEXT("{GAP(84)}{COLOR(5)}Space Jump\n{GAP(110)}");
+const u16 sPcFrenchText_Message_KnownPlasma[] = INCTEXT("{GAP(80)}{COLOR(5)}Rayon Plasma\n{GAP(110)}");
+const u16 sPcFrenchText_Message_KnownGravity[] = INCTEXT("{GAP(72)}{COLOR(5)}Costume Gravité\n{GAP(110)}");
+const u16 sPcFrenchText_Message_KnownSpaceJump[] = INCTEXT("{GAP(82)}{COLOR(5)}Saut Spatial\n{GAP(110)}");
+const u16 sPcItalianText_Message_KnownPlasma[] = INCTEXT("{GAP(79)}{COLOR(5)}Raggio Plasma\n{GAP(110)}");
+const u16 sPcItalianText_Message_KnownGravity[] = INCTEXT("{GAP(80)}{COLOR(5)}Tuta Gravità\n{GAP(110)}");
+const u16 sPcItalianText_Message_KnownSpaceJump[] = INCTEXT("{GAP(78)}{COLOR(5)}Salto Spaziale\n{GAP(110)}");
+const u16 sPcSpanishText_Message_KnownPlasma[] = INCTEXT("{GAP(76)}{COLOR(5)}Rayo de Plasma\n{GAP(110)}");
+const u16 sPcSpanishText_Message_KnownGravity[] = INCTEXT("{GAP(67)}{COLOR(5)}Traje Gravitatorio\n{GAP(110)}");
+const u16 sPcSpanishText_Message_KnownSpaceJump[] = INCTEXT("{GAP(78)}{COLOR(5)}Salto Espacial\n{GAP(110)}");
+
+const u16* const sPcKnownItemMessages[LANGUAGE_COUNT][3] = {
+    [LANGUAGE_JAPANESE] = { sPcJapaneseText_Message_KnownPlasma, sPcJapaneseText_Message_KnownGravity, sPcJapaneseText_Message_KnownSpaceJump },
+    [LANGUAGE_HIRAGANA] = { sPcHiraganaText_Message_KnownPlasma, sPcHiraganaText_Message_KnownGravity, sPcHiraganaText_Message_KnownSpaceJump },
+    [LANGUAGE_ENGLISH] = { sPcEnglishText_Message_KnownPlasma, sPcEnglishText_Message_KnownGravity, sPcEnglishText_Message_KnownSpaceJump },
+    [LANGUAGE_GERMAN] = { sPcGermanText_Message_KnownPlasma, sPcGermanText_Message_KnownGravity, sPcGermanText_Message_KnownSpaceJump },
+    [LANGUAGE_FRENCH] = { sPcFrenchText_Message_KnownPlasma, sPcFrenchText_Message_KnownGravity, sPcFrenchText_Message_KnownSpaceJump },
+    [LANGUAGE_ITALIAN] = { sPcItalianText_Message_KnownPlasma, sPcItalianText_Message_KnownGravity, sPcItalianText_Message_KnownSpaceJump },
+    [LANGUAGE_SPANISH] = { sPcSpanishText_Message_KnownPlasma, sPcSpanishText_Message_KnownGravity, sPcSpanishText_Message_KnownSpaceJump },
+};
+#endif // PLATFORM_PC
+
 const u16** sMessageTextPointers[LANGUAGE_COUNT] = {
     [LANGUAGE_JAPANESE] = sJapaneseTextPointers_Message,
     [LANGUAGE_HIRAGANA] = sHiraganaTextPointers_Message,

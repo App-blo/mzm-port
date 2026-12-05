@@ -31,8 +31,11 @@ int PcGameRandoSeed(u32* seed)
 /* Every frame: the randomizer's animated blocks, during gameplay */
 void PcGameTestPosition(void);
 
+void PcGameTestCredits(void);
+
 void PcGameFrame(void)
 {
+    PcGameTestCredits();
     if (gMainGameMode == GM_INGAME)
     {
         PcRandoUpdate();
@@ -172,7 +175,23 @@ void PcGameTestPosition(void)
     gSamusData.xPosition = x * BLOCK_SIZE + HALF_BLOCK_SIZE;
     gSamusData.yPosition = y * BLOCK_SIZE + BLOCK_SIZE - 1;
 }
+
+/* Testing: MZM_TEST_CREDITS=1 goes from the title screen to the credits */
+void PcGameTestCredits(void)
+{
+    static int sDone;
+
+    if (sDone || gMainGameMode != GM_TITLE || !getenv("MZM_TEST_CREDITS"))
+        return;
+    sDone = 1;
+    gMainGameMode = GM_CREDITS;
+    gSubGameMode1 = 0;
+}
 #else
+void PcGameTestCredits(void)
+{
+}
+
 void PcGameTestStart(void)
 {
 }
