@@ -15,6 +15,7 @@ struct PcConfig gPcConfig = {
     .resolutionH = 0,
     .volume = 100,
     .language = 0,
+    .suspend = 1,
     .keyBind = { 27, 29, 42, 40, 79, 80, 82, 81, 22, 4 },
     .padBind = { 0, 1, 4, 6, 14, 13, 11, 12, 10, 9 },
 };
@@ -51,6 +52,7 @@ static const struct PcConfigKey sKeys[] = {
     { "resolution_height", &gPcConfig.resolutionH, 0, 16384 },
     { "volume", &gPcConfig.volume, 0, 100 },
     { "language", &gPcConfig.language, 0, 5 },
+    { "suspend", &gPcConfig.suspend, 0, 1 },
     { "key_a", &gPcConfig.keyBind[0], 0, 511 },
     { "key_b", &gPcConfig.keyBind[1], 0, 511 },
     { "key_select", &gPcConfig.keyBind[2], 0, 511 },

@@ -14,6 +14,23 @@
 
 extern s8 gLanguage;
 
+/* Whether the game may be suspended: only during gameplay (and its pause screen and cutscenes) */
+int PcGameCanSuspend(void)
+{
+    switch (gMainGameMode)
+    {
+        case GM_INGAME:
+        case GM_MAP_SCREEN:
+        case GM_CUTSCENE:
+        case GM_TOURIAN_ESCAPE:
+        case GM_CHOZODIA_ESCAPE:
+            return TRUE;
+
+        default:
+            return FALSE;
+    }
+}
+
 /* Number of languages the game has: the European version has five */
 int PcGameLanguageCount(void)
 {

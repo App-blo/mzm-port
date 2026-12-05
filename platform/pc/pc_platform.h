@@ -121,6 +121,18 @@ void PcSaveInit(const char* exeDir);
 void PcSaveFrame(void);
 void PcSaveFlush(void);
 
+/* Suspend point (pc_suspend.c) */
+void PcSuspendInit(const char* baseDir);
+int PcSuspendSave(void);
+int PcSuspendLoad(void);
+/* DMA channels, part of the suspended state */
+void* PcDmaState(size_t* size);
+/* A frame where the game's main loop waits for v-blank: the only place the state is suspended */
+void PcRunMainLoopFrame(void);
+/* pc_game_hooks.c */
+int PcGameCanSuspend(void);
+void PcGameRefreshTilemaps(void);
+
 /* ---- Settings (pc_config.c), saved in mzm.ini next to the game ---- */
 enum PcFilter {
     PC_FILTER_NONE,       /* sharp pixels */
@@ -139,6 +151,7 @@ struct PcConfig {
     int resolutionH;
     int volume;           /* 0 to 100 */
     int language;         /* 0 = the system's language, 1 = English ... 5 = Spanish (European version) */
+    int suspend;          /* 1 = closing during gameplay saves a suspend point */
     /* Controls, indexed by GBA key bit (PC_KEY_*): keyboard scancode and gamepad input (PC_PAD_*) */
     int keyBind[PC_KEY_COUNT];
     int padBind[PC_KEY_COUNT];

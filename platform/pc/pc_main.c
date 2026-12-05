@@ -69,7 +69,6 @@ int32_t gPcHudOamCount;
 extern uint16_t gBg1XPosition;
 /* pc_game_hooks.c */
 int PcGameWantsWideView(void);
-void PcGameRefreshTilemaps(void);
 
 static int PcClampWideMargin(int margin)
 {
@@ -125,6 +124,10 @@ static void PcWideUpdate(void)
         gPcWideClipRight = GBA_SCREEN_W;
 }
 static uint32_t sFrameCount;
+/* The frame runs where the game's main loop waits for v-blank */
+static int sInMainLoop;
+/* The suspend file was looked for */
+static int sResumeChecked;
 
 static int PcInterruptEnabled(uint16_t ieFlag, uint16_t dispstatFlag)
 {
@@ -198,6 +201,21 @@ void PcRunFrame(void)
     PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));
     PcApplyLanguageNow();
 
+    /*
+     * Suspend point: continue from it at the first frame of the main loop (the game has set
+     * itself up by then), right where it was taken
+     */
+    if (sInMainLoop && !sResumeChecked)
+    {
+        sResumeChecked = 1;
+        if (PcSuspendLoad())
+        {
+            /* The restored IO holds the keys of back then */
+            PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));
+            PcApplyLanguageNow();
+        }
+    }
+
     sFrameCount++;
     PcSaveFrame();
     if (getenv("MZM_TRACE") && sFrameCount % 30 == 0)
@@ -206,9 +224,19 @@ void PcRunFrame(void)
     if (PcHostShouldQuit())
     {
         PcSaveFlush();
+        /* Closed during gameplay: save the suspend point */
+        if (sInMainLoop && gPcConfig.suspend && PcGameCanSuspend())
+            PcSuspendSave();
         PcHostShutdown();
         exit(0);
     }
+}
+
+void PcRunMainLoopFrame(void)
+{
+    sInMainLoop = 1;
+    PcRunFrame();
+    sInMainLoop = 0;
 }
 
 int main(int argc, char** argv)
@@ -231,6 +259,7 @@ int main(int argc, char** argv)
 
     PcIoWrite16(IO_KEYINPUT, 0x3FF);
     PcSaveInit(PcHostBaseDir());
+    PcSuspendInit(PcHostBaseDir());
 
     /* crt0 restarts agbmain whenever it returns (game reset) */
     while (1)

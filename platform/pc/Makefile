@@ -65,7 +65,7 @@ GAME_CFLAGS := -O2 -g -std=gnu99 -fno-strict-aliasing -fwrapv -funsigned-char \
 	-fno-pie -fcommon -fpermissive -w -fno-toplevel-reorder -malign-data=abi \
 	-DPLATFORM_PC $(REGION_FLAGS) -Iinclude/
 
-PLAT_CFLAGS := -O2 -g -std=gnu99 -Wall -Wno-unused -fno-strict-aliasing -funsigned-char \
+PLAT_CFLAGS := -O2 -g -std=gnu99 -Wall -Wno-unused -fno-strict-aliasing -funsigned-char -fno-common \
 	-DPLATFORM_PC $(REGION_FLAGS) $(SDL_CFLAGS) -Iplatform/pc -Iinclude/
 
 # Fixed-address EWRAM/IWRAM symbols from linker.ld, pointed into the PC memory arrays
@@ -88,9 +88,21 @@ SOUND_OBJ := $(SOUND_SRC:%.s=$(BUILD_DIR)/%.o)
 SOUND_DEPS := $(wildcard sound/tracks/*.s sound/voicegroups/*.inc) sound/m_play_def.s asm/music_voice.inc
 PLAT_OBJ := $(PLAT_SRC:%.c=$(BUILD_DIR)/%.o)
 
+# Markers around the game's variables, for the suspend point (pc_suspend.c): linked right before
+# and right after the game's objects, so their .data and .bss sit in between
+STATE_BEGIN_OBJ := $(BUILD_DIR)/platform/pc/markers/pc_state_begin.o
+STATE_END_OBJ := $(BUILD_DIR)/platform/pc/markers/pc_state_end.o
+
+# A suspend file is only valid for the build that wrote it: pc_suspend.o gets a new id whenever
+# anything else is rebuilt
+.DEFAULT_GOAL := all
+SUSPEND_OBJ := $(BUILD_DIR)/platform/pc/pc_suspend.o
+$(SUSPEND_OBJ): $(GAME_OBJ) $(SOUND_OBJ) $(filter-out $(SUSPEND_OBJ), $(PLAT_OBJ))
+$(SUSPEND_OBJ): PLAT_CFLAGS += -DPC_BUILD_ID=$(shell date +%s)
+
 all: $(EXE)
 
-$(EXE): $(GAME_OBJ) $(SOUND_OBJ) $(PLAT_OBJ)
+$(EXE): $(STATE_BEGIN_OBJ) $(GAME_OBJ) $(SOUND_OBJ) $(STATE_END_OBJ) $(PLAT_OBJ)
 	@echo "  LD $@"
 	@$(CC) $(if $(filter win32,$(TARGET)),,-no-pie) -o $@ $^ $(DEFSYMS) $(SDL_LDFLAGS) $(PLATFORM_LIBS)
 	@$(if $(filter win32,$(TARGET)),cp platform/pc/sdl2/i686-w64-mingw32/bin/SDL2.dll .,true)

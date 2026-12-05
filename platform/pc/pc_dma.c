@@ -32,6 +32,12 @@ struct PcDmaChannel {
 
 static struct PcDmaChannel sDma[4];
 
+void* PcDmaState(size_t* size)
+{
+    *size = sizeof(sDma);
+    return sDma;
+}
+
 static void PcDmaWriteRegs(int channel)
 {
     uint32_t* regs = (uint32_t*)(gPcIo + IO_DMA0 + channel * 12);

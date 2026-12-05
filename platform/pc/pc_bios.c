@@ -122,6 +122,9 @@ void PcSyscall(int num)
     switch (num)
     {
         case 2: /* Halt: the main loop waits for the v-blank interrupt */
+            PcRunMainLoopFrame();
+            break;
+
         case 5: /* VBlankIntrWait */
             PcRunFrame();
             break;

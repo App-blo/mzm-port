@@ -38,3 +38,4 @@ mzm.ini
 *.log
 run.txt
 crash.txt
+*.suspend
