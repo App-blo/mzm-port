@@ -1,4 +1,7 @@
 #include "sprites_ai/chozo_statue.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "sprites_ai/unknown_item_chozo_statue.h"
 #include "event.h"
 
@@ -83,6 +86,44 @@ static void ChozoStatueSyncSubSprites(void)
  */
 void ChozoStatueRegisterItem(PrimarySprite spriteId)
 {
+#ifdef PLATFORM_PC
+    // Randomizer: the statue's item was given by PcRandoCollectHere, only its events remain
+    if (PcRandoIsActive())
+    {
+        switch (spriteId)
+        {
+            case PSPRITE_CHOZO_STATUE_LONG:
+                SET_EVENT(EVENT_STATUE_LONG_BEAM_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_ICE:
+                SET_EVENT(EVENT_STATUE_ICE_BEAM_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_WAVE:
+                SET_EVENT(EVENT_STATUE_WAVE_BEAM_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_BOMB:
+                SET_EVENT(EVENT_STATUE_BOMBS_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_SPEEDBOOSTER:
+                SET_EVENT(EVENT_STATUE_SPEEDBOOSTER_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_HIGH_JUMP:
+                SET_EVENT(EVENT_STATUE_HIGH_JUMP_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_SCREW:
+                SET_EVENT(EVENT_STATUE_SCREW_ATTACK_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_VARIA:
+                SET_EVENT(EVENT_STATUE_VARIA_SUIT_GRABBED);
+                return;
+            case PSPRITE_CHOZO_STATUE_SPACE_JUMP:
+            case PSPRITE_CHOZO_STATUE_GRAVITY:
+            case PSPRITE_CHOZO_STATUE_PLASMA_BEAM:
+                return;
+        }
+    }
+#endif // PLATFORM_PC
+
     switch (spriteId)
     {
         case PSPRITE_CHOZO_STATUE_LONG:
@@ -206,6 +247,27 @@ ChozoStatueBehavior ChozoStatueGetBehavior(PrimarySprite spriteId)
     ChozoStatueBehavior behavior;
 
     behavior = CHOZO_STATUE_BEHAVIOR_ITEM;
+
+#ifdef PLATFORM_PC
+    // Randomizer: whether the item of the statue's location was taken, whatever it is
+    switch (spriteId)
+    {
+        case PSPRITE_CHOZO_STATUE_LONG:
+        case PSPRITE_CHOZO_STATUE_ICE:
+        case PSPRITE_CHOZO_STATUE_WAVE:
+        case PSPRITE_CHOZO_STATUE_PLASMA_BEAM:
+        case PSPRITE_CHOZO_STATUE_BOMB:
+        case PSPRITE_CHOZO_STATUE_SPEEDBOOSTER:
+        case PSPRITE_CHOZO_STATUE_HIGH_JUMP:
+        case PSPRITE_CHOZO_STATUE_SCREW:
+        case PSPRITE_CHOZO_STATUE_VARIA:
+        case PSPRITE_CHOZO_STATUE_SPACE_JUMP:
+        case PSPRITE_CHOZO_STATUE_GRAVITY:
+            if (PcRandoTakenHere() >= 0)
+                return behavior + PcRandoTakenHere();
+            break;
+    }
+#endif // PLATFORM_PC
 
     switch (spriteId)
     {

@@ -1,4 +1,7 @@
 #include "sprites_ai/chozo_ball.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "sprites_ai/chozo_statue.h"
 #include "macros.h"
 
@@ -151,6 +154,62 @@ static void ChozoBallSetRevealingOam(u8 spriteId)
     }
 }
 
+#ifdef PLATFORM_PC
+// Randomizer: the item placed at a statue, drawn over the tiles of the original icon
+static const u16 sChozoBallPcOam_Revealed_Frame0[OAM_DATA_SIZE(1)] = {
+    1,
+    OAM_ENTRY(-8, -8, OAM_DIMS_16x16, OAM_NO_FLIP, 0x284, 8, 0)
+};
+
+static const u16 sChozoBallPcOam_Revealed_Frame1[OAM_DATA_SIZE(1)] = {
+    1,
+    OAM_ENTRY(-8, -8, OAM_DIMS_16x16, OAM_NO_FLIP, 0x286, 8, 0)
+};
+
+static const u16 sChozoBallPcOam_Revealed_Frame2[OAM_DATA_SIZE(1)] = {
+    1,
+    OAM_ENTRY(-8, -8, OAM_DIMS_16x16, OAM_NO_FLIP, 0x288, 8, 0)
+};
+
+static const struct FrameData sChozoBallPcOam_Revealed[5] = {
+    [0] = {
+        .pFrame = sChozoBallPcOam_Revealed_Frame0,
+        .timer = CONVERT_SECONDS(1.f / 6)
+    },
+    [1] = {
+        .pFrame = sChozoBallPcOam_Revealed_Frame1,
+        .timer = CONVERT_SECONDS(1.f / 6)
+    },
+    [2] = {
+        .pFrame = sChozoBallPcOam_Revealed_Frame2,
+        .timer = CONVERT_SECONDS(1.f / 6)
+    },
+    [3] = {
+        .pFrame = sChozoBallPcOam_Revealed_Frame1,
+        .timer = CONVERT_SECONDS(1.f / 6)
+    },
+    [4] = FRAME_DATA_TERMINATOR
+};
+
+// The unknown item statues use the tiles of the other frames for their arm: a still icon
+static const struct FrameData sChozoBallPcOam_RevealedStill[2] = {
+    [0] = {
+        .pFrame = sChozoBallPcOam_Revealed_Frame0,
+        .timer = CONVERT_SECONDS(1.f)
+    },
+    [1] = FRAME_DATA_TERMINATOR
+};
+
+static u8 ChozoBallPcIconFrames(u8 spriteId)
+{
+    if (spriteId == PSPRITE_CHOZO_STATUE_PLASMA_BEAM || spriteId == PSPRITE_CHOZO_STATUE_SPACE_JUMP ||
+        spriteId == PSPRITE_CHOZO_STATUE_GRAVITY)
+        return 1;
+
+    return 3;
+}
+#endif // PLATFORM_PC
+
 /**
  * @brief 1640c | 64 | Sets the revealed OAM of a chozo ball based on the sprite ID
  * 
@@ -158,6 +217,16 @@ static void ChozoBallSetRevealingOam(u8 spriteId)
  */
 static void ChozoBallSetRevealedOam(u8 spriteId)
 {
+#ifdef PLATFORM_PC
+    // Randomizer: the ball shows the item placed at the statue
+    if (PcRandoDrawStatueItem(gCurrentSprite.spritesetGfxSlot, gCurrentSprite.absolutePaletteRow,
+        ChozoBallPcIconFrames(spriteId)) >= 0)
+    {
+        gCurrentSprite.pOam = ChozoBallPcIconFrames(spriteId) == 3 ? sChozoBallPcOam_Revealed : sChozoBallPcOam_RevealedStill;
+        return;
+    }
+#endif // PLATFORM_PC
+
     // Check whether to use the normal of unknown version
     switch (spriteId)
     {
@@ -280,6 +349,20 @@ static void ChozoBallRegisterItem(void)
         gCurrentSprite.CHOZO_BALL_FLICKER_TIMER = 0;
 
         spriteId = gSpriteData[gCurrentSprite.primarySpriteRamSlot].spriteId;
+#ifdef PLATFORM_PC
+        {
+            // Randomizer: the item placed at the statue
+            s32 pcMessage = PcRandoCollectHere();
+
+            if (pcMessage >= 0)
+            {
+                ChozoStatueRegisterItem(spriteId);
+                SpriteSpawnPrimary(PSPRITE_MESSAGE_BANNER, pcMessage, SPRITE_GFX_SLOT_SPECIAL,
+                    gCurrentSprite.yPosition, gCurrentSprite.xPosition, 0);
+                return;
+            }
+        }
+#endif // PLATFORM_PC
         ChozoStatueRegisterItem(spriteId);
         ChozoBallSpawnMessageBanner(spriteId);
     }
@@ -308,6 +391,15 @@ static void ChozoBallFlashAnimation(void)
  */
 void ChozoBall(void)
 {
+#ifdef PLATFORM_PC
+    // Randomizer: keeps the item placed at the statue drawn (the graphics are reloaded after the pause screen)
+    if (gCurrentSprite.pose != SPRITE_POSE_UNINITIALIZED)
+    {
+        PcRandoDrawStatueItem(gCurrentSprite.spritesetGfxSlot, gCurrentSprite.absolutePaletteRow,
+            ChozoBallPcIconFrames(gSpriteData[gCurrentSprite.primarySpriteRamSlot].spriteId));
+    }
+#endif // PLATFORM_PC
+
     switch (gCurrentSprite.pose)
     {
         case SPRITE_POSE_UNINITIALIZED:

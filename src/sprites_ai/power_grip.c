@@ -1,4 +1,7 @@
 #include "sprites_ai/power_grip.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "macros.h"
 #include "event.h"
 
@@ -26,7 +29,12 @@ void PowerGrip(void)
     switch (gCurrentSprite.pose)
     {
         case SPRITE_POSE_UNINITIALIZED:
+#ifdef PLATFORM_PC
+            // Randomizer: whether the item placed here was taken
+            if (PcRandoTakenHere() >= 0 ? PcRandoTakenHere() : (gEquipment.suitMisc & SMF_POWER_GRIP))
+#else // !PLATFORM_PC
             if (gEquipment.suitMisc & SMF_POWER_GRIP)
+#endif // PLATFORM_PC
             {
                 // Already has power grip, kill
                 gCurrentSprite.status = 0;
@@ -64,6 +72,19 @@ void PowerGrip(void)
                 gCurrentSprite.ignoreSamusCollisionTimer = DELTA_TIME;
                 gCurrentSprite.pose = POWER_GRIP_POSE_BEING_ACQUIRED;
                 gCurrentSprite.work0 = 0;
+#ifdef PLATFORM_PC
+                {
+                    // Randomizer: the item placed here
+                    s32 pcMessage = PcRandoCollectHere();
+
+                    if (pcMessage >= 0)
+                    {
+                        SpriteSpawnPrimary(PSPRITE_MESSAGE_BANNER, pcMessage, 6,
+                            gCurrentSprite.yPosition, gCurrentSprite.xPosition, 0);
+                        break;
+                    }
+                }
+#endif // PLATFORM_PC
                 gEquipment.suitMisc |= SMF_POWER_GRIP;
                 SET_EVENT(EVENT_POWER_GRIP_OBTAINED);
 

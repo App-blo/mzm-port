@@ -1,5 +1,8 @@
 #include "gba.h"
 #include "bg_clip.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "block.h"
 #include "minimap.h"
 #include "connection.h"
@@ -512,6 +515,20 @@ void BgClipCheckTouchingTransitionOrTank(void)
                 gLastTankCollected.xPosition = xPositions[sBlockTouchOffsets[j][1]];
                 gLastTankCollected.yPosition = yPositions[sBlockTouchOffsets[j][0]];
 
+#ifdef PLATFORM_PC
+                {
+                    // Randomizer: an ability placed in this tank block
+                    s32 pcMessage = PcRandoBlockPickup(gLastTankCollected.xPosition, gLastTankCollected.yPosition);
+
+                    if (pcMessage >= 0)
+                    {
+                        SpriteSpawnPrimary(PSPRITE_MESSAGE_BANNER, pcMessage, SPRITE_GFX_SLOT_SPECIAL,
+                            gSamusData.yPosition, gSamusData.xPosition, 0);
+                        break;
+                    }
+                }
+#endif // PLATFORM_PC
+
                 // Apply tank :
                 // Check not above max (max number of tanks * increase amount + starting) >= current max + increase
                 // Check if it's not first tank of that type (except for energy)
@@ -614,6 +631,12 @@ void BgClipFinishCollectingTank(void)
  */
 void BgClipFinishCollectingAbility(void)
 {
+#ifdef PLATFORM_PC
+    // Randomizer: an ability from a tank block, BgClipFinishCollectingTank removes the block
+    if (gCollectingTank)
+        return;
+#endif // PLATFORM_PC
+
     // Register item
     BgClipSetItemAsCollected(SUB_PIXEL_TO_BLOCK(gSamusData.xPosition), SUB_PIXEL_TO_BLOCK(gSamusData.yPosition), ITEM_TYPE_ABILITY);
 

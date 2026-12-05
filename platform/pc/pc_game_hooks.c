@@ -14,6 +14,32 @@
 
 extern s8 gLanguage;
 
+void PcRandoUpdate(void);
+boolu8 PcRandoIsActive(void);
+u32 PcRandoSeed(void);
+
+/* Randomizer: the seed of the current game, when it is random */
+int PcGameRandoSeed(u32* seed)
+{
+    if (!PcRandoIsActive())
+        return FALSE;
+
+    *seed = PcRandoSeed();
+    return TRUE;
+}
+
+/* Every frame: the randomizer's animated blocks, during gameplay */
+void PcGameTestPosition(void);
+
+void PcGameFrame(void)
+{
+    if (gMainGameMode == GM_INGAME)
+    {
+        PcRandoUpdate();
+        PcGameTestPosition();
+    }
+}
+
 /* Whether the game may be suspended: only during gameplay (and its pause screen and cutscenes) */
 int PcGameCanSuspend(void)
 {
@@ -99,3 +125,59 @@ void PcGameRefreshTilemaps(void)
     RoomSetInitialTilemap(1);
     RoomSetInitialTilemap(2);
 }
+
+#ifdef PC_NO_SDL
+#include <stdio.h>
+#include <stdlib.h>
+#include "structs/samus.h"
+#include "structs/connection.h"
+
+/*
+ * Testing (headless only): a new game starts somewhere else.
+ *   MZM_START_ROOM=area,room,door   start at that door of that room
+ *   MZM_START_ITEMS=beams,misc      with those beam/bomb and suit/misc flags (hex)
+ */
+void PcGameTestStart(void)
+{
+    const char* room = getenv("MZM_START_ROOM");
+    const char* items = getenv("MZM_START_ITEMS");
+    unsigned area, roomId, door, beams, misc;
+
+    if (room && sscanf(room, "%u,%u,%u", &area, &roomId, &door) == 3)
+    {
+        gCurrentArea = area;
+        gAreaBeforeTransition = area;
+        gCurrentRoom = roomId;
+        gLastDoorUsed = door;
+        gShipLandingFlag = FALSE;
+    }
+
+    if (items && sscanf(items, "%x,%x", &beams, &misc) == 2)
+    {
+        gEquipment.beamBombs = gEquipment.beamBombsActivation = beams;
+        gEquipment.suitMisc = gEquipment.suitMiscActivation = misc;
+    }
+}
+
+/* Testing: MZM_START_XY=x,y (blocks) moves Samus there on the first frame of gameplay */
+void PcGameTestPosition(void)
+{
+    static int sDone;
+    const char* xy = getenv("MZM_START_XY");
+    unsigned x, y;
+
+    if (sDone || gSubGameMode1 != SUB_GAME_MODE_PLAYING || !xy || sscanf(xy, "%u,%u", &x, &y) != 2)
+        return;
+    sDone = 1;
+    gSamusData.xPosition = x * BLOCK_SIZE + HALF_BLOCK_SIZE;
+    gSamusData.yPosition = y * BLOCK_SIZE + BLOCK_SIZE - 1;
+}
+#else
+void PcGameTestStart(void)
+{
+}
+
+void PcGameTestPosition(void)
+{
+}
+#endif // PC_NO_SDL

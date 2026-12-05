@@ -1,4 +1,7 @@
 #include "sprites_ai/charge_beam.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "macros.h"
 #include "event.h"
 
@@ -29,7 +32,12 @@
  */
 static void ChargeBeamInit(void)
 {
+#ifdef PLATFORM_PC
+    // Randomizer: whether the item placed here was taken
+    if (PcRandoTakenHere() >= 0 ? PcRandoTakenHere() : (gEquipment.beamBombs & BBF_CHARGE_BEAM))
+#else // !PLATFORM_PC
     if (gEquipment.beamBombs & BBF_CHARGE_BEAM)
+#endif // PLATFORM_PC
     {
         gCurrentSprite.status = 0;
         return;
@@ -132,6 +140,19 @@ static void ChargeBeamIdle(void)
         gCurrentSprite.animationDurationCounter = 0;
         gCurrentSprite.currentAnimationFrame = 0;
 
+#ifdef PLATFORM_PC
+        {
+            // Randomizer: the item placed here
+            s32 pcMessage = PcRandoCollectHere();
+
+            if (pcMessage >= 0)
+            {
+                SpriteSpawnPrimary(PSPRITE_MESSAGE_BANNER, pcMessage, SPRITE_GFX_SLOT_SPECIAL,
+                    gCurrentSprite.yPosition, gCurrentSprite.xPosition, 0);
+                return;
+            }
+        }
+#endif // PLATFORM_PC
         // Set charge beam
         gEquipment.beamBombs |= BBF_CHARGE_BEAM;
 

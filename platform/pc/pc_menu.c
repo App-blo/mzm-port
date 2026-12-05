@@ -136,6 +136,11 @@ enum PcMenuItem {
     ITEM_BACK,
     ITEM_RESET_CONTROLS,
     ITEM_CONTROLS,
+    ITEM_RANDOMIZER,
+    ITEM_RANDO_SEED,
+    ITEM_RANDO_POOL,
+    ITEM_RANDO_CURRENT,
+    ITEM_RANDO_START,
     ITEM_COUNT,
     /* ITEM_BIND + PC_KEY bit: the control of one GBA key */
     ITEM_BIND = 100
@@ -144,7 +149,7 @@ enum PcMenuItem {
 /* Items of each section: the full menu (Esc), and the ones opened from the game's options */
 static const int sItemsAll[] = {
     ITEM_RESUME, ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_VOLUME, ITEM_LANGUAGE,
-    ITEM_CONTROLS, ITEM_QUIT,
+    ITEM_CONTROLS, ITEM_RANDOMIZER, ITEM_QUIT,
 };
 static const int sItemsVideo[] = {
     ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_BACK,
@@ -158,6 +163,13 @@ static const int sItemsLanguage[] = {
 static const int sItemsControls[] = {
     ITEM_BIND + 6, ITEM_BIND + 7, ITEM_BIND + 5, ITEM_BIND + 4, ITEM_BIND + 0, ITEM_BIND + 1,
     ITEM_BIND + 9, ITEM_BIND + 8, ITEM_BIND + 3, ITEM_BIND + 2, ITEM_RESET_CONTROLS, ITEM_BACK,
+};
+
+static const int sItemsRandomizer[] = {
+    ITEM_RANDO_SEED, ITEM_RANDO_POOL, ITEM_RANDO_CURRENT, ITEM_BACK,
+};
+static const int sItemsRandomizerStart[] = {
+    ITEM_RANDO_SEED, ITEM_RANDO_POOL, ITEM_RANDO_START, ITEM_BACK,
 };
 
 /* Names of the GBA keys, by bit */
@@ -177,7 +189,18 @@ static const struct PcMenuSectionInfo sSections[] = {
     [PC_MENU_SECTION_AUDIO] = { "AUDIO", sItemsAudio, (int)(sizeof(sItemsAudio) / sizeof(sItemsAudio[0])) },
     [PC_MENU_SECTION_LANGUAGE] = { "IDIOMA", sItemsLanguage, (int)(sizeof(sItemsLanguage) / sizeof(sItemsLanguage[0])) },
     [PC_MENU_SECTION_CONTROLS] = { "CONTROLES", sItemsControls, (int)(sizeof(sItemsControls) / sizeof(sItemsControls[0])) },
+    [PC_MENU_SECTION_RANDOMIZER] = { "RANDOMIZER", sItemsRandomizer,
+        (int)(sizeof(sItemsRandomizer) / sizeof(sItemsRandomizer[0])) },
+    [PC_MENU_SECTION_RANDOMIZER_START] = { "PARTIDA ALEATORIA", sItemsRandomizerStart,
+        (int)(sizeof(sItemsRandomizerStart) / sizeof(sItemsRandomizerStart[0])) },
 };
+
+/* What the randomizer shuffles (enum PcRandoPool) */
+static const char* const sRandoPoolNames[] = {
+    "TODO MEZCLADO", "SEPARADO", "SOLO HABILIDADES", "SOLO TANQUES",
+};
+#define RANDO_POOL_COUNT (int)(sizeof(sRandoPoolNames) / sizeof(sRandoPoolNames[0]))
+#define RANDO_SEED_DIGITS 9
 
 struct PcWideChoice {
     int margin;
@@ -210,6 +233,10 @@ static int sWaitingBind = -1;
 /* Section to go back to from the controls (they open from the full menu too) */
 static int sReturnSection = -1;
 static int sReturnSelected;
+/* Digit of the seed being edited (0 = leftmost), or -1 */
+static int sSeedDigit = -1;
+/* The randomizer section closed with START */
+static int sRandoStart;
 
 static const char* const sLanguageNames[] = {
     "SISTEMA", "ENGLISH", "DEUTSCH", "FRANCAIS", "ITALIANO", "ESPANOL",
@@ -226,7 +253,11 @@ void PcMenuOpenSection(int section)
     sItemCount = 0;
     for (i = 0; i < sSection->count; i++)
     {
+        uint32_t seed;
+
         if (sSection->items[i] == ITEM_LANGUAGE && PcGameLanguageCount() <= 1)
+            continue;
+        if (sSection->items[i] == ITEM_RANDO_CURRENT && !PcGameRandoSeed(&seed))
             continue;
         sItems[sItemCount++] = sSection->items[i];
     }
@@ -235,6 +266,29 @@ void PcMenuOpenSection(int section)
     sConfirmQuit = 0;
     sWaitingBind = -1;
     sReturnSection = -1;
+    sSeedDigit = -1;
+    sRandoStart = 0;
+}
+
+int PcMenuTakeRandoStart(void)
+{
+    int start = sRandoStart;
+
+    sRandoStart = 0;
+    return start;
+}
+
+/* Changes one digit of the seed (a seed of 0 means a new one each time) */
+static void PcMenuChangeSeedDigit(int delta)
+{
+    int power = 1;
+    int digit;
+    int i;
+
+    for (i = 0; i < RANDO_SEED_DIGITS - 1 - sSeedDigit; i++)
+        power *= 10;
+    digit = gPcConfig.randoSeed / power % 10;
+    gPcConfig.randoSeed += ((digit + delta + 10) % 10 - digit) * power;
 }
 
 int PcMenuIsWaitingBind(void)
@@ -360,6 +414,24 @@ static void PcMenuChange(int delta)
             gPcConfig.language = (gPcConfig.language + delta + PcGameLanguageCount() + 1) % (PcGameLanguageCount() + 1);
             break;
 
+        case ITEM_RANDO_SEED:
+        {
+            /* A new one each time, or a fixed one: the current game's, or a new one */
+            uint32_t seed;
+
+            if (gPcConfig.randoSeed != 0)
+                gPcConfig.randoSeed = 0;
+            else if (PcGameRandoSeed(&seed) && seed != 0)
+                gPcConfig.randoSeed = (int)seed;
+            else
+                gPcConfig.randoSeed = (int)PcRandoFreshSeed();
+            return;
+        }
+
+        case ITEM_RANDO_POOL:
+            gPcConfig.randoPool = (gPcConfig.randoPool + delta + RANDO_POOL_COUNT) % RANDO_POOL_COUNT;
+            return;
+
         case ITEM_VOLUME:
             gPcConfig.volume += delta * 10;
             if (gPcConfig.volume < 0)
@@ -383,6 +455,22 @@ void PcMenuInput(int input)
     /* The host gives the next key / button to PcMenuBind */
     if (sWaitingBind >= 0)
         return;
+
+    /* Editing the seed: up / down change the digit, left / right move to another */
+    if (sSeedDigit >= 0)
+    {
+        if (input == PC_MENU_UP)
+            PcMenuChangeSeedDigit(1);
+        else if (input == PC_MENU_DOWN)
+            PcMenuChangeSeedDigit(-1);
+        else if (input == PC_MENU_LEFT && sSeedDigit > 0)
+            sSeedDigit--;
+        else if (input == PC_MENU_RIGHT && sSeedDigit < RANDO_SEED_DIGITS - 1)
+            sSeedDigit++;
+        else if (input == PC_MENU_ACCEPT || input == PC_MENU_BACK)
+            sSeedDigit = -1;
+        return;
+    }
 
     if (sConfirmQuit)
     {
@@ -429,14 +517,29 @@ void PcMenuInput(int input)
                 PcConfigResetControls();
                 PcConfigSave();
             }
-            else if (sItems[sSelected] == ITEM_CONTROLS)
+            else if (sItems[sSelected] == ITEM_CONTROLS || sItems[sSelected] == ITEM_RANDOMIZER)
             {
                 int selected = sSelected;
 
-                PcMenuOpenSection(PC_MENU_SECTION_CONTROLS);
+                PcMenuOpenSection(sItems[sSelected] == ITEM_CONTROLS ? PC_MENU_SECTION_CONTROLS :
+                    PC_MENU_SECTION_RANDOMIZER);
                 sReturnSection = PC_MENU_SECTION_ALL;
                 sReturnSelected = selected;
             }
+            else if (sItems[sSelected] == ITEM_RANDO_SEED)
+            {
+                /* A fixed seed: edit it digit by digit */
+                if (gPcConfig.randoSeed == 0)
+                    PcMenuChange(1);
+                sSeedDigit = RANDO_SEED_DIGITS - 1;
+            }
+            else if (sItems[sSelected] == ITEM_RANDO_START)
+            {
+                PcMenuClose();
+                sRandoStart = 1;
+            }
+            else if (sItems[sSelected] == ITEM_RANDO_CURRENT)
+                ;
             else
                 PcMenuChange(1);
             break;
@@ -514,6 +617,37 @@ static void PcMenuItemText(int item, char* label, char* value, size_t size)
 
         case ITEM_CONTROLS:
             snprintf(label, size, "CONTROLES");
+            break;
+
+        case ITEM_RANDOMIZER:
+            snprintf(label, size, "RANDOMIZER");
+            break;
+
+        case ITEM_RANDO_SEED:
+            snprintf(label, size, "SEMILLA");
+            if (gPcConfig.randoSeed == 0)
+                snprintf(value, size, "NUEVA CADA VEZ");
+            else
+                snprintf(value, size, "%09d", gPcConfig.randoSeed);
+            break;
+
+        case ITEM_RANDO_POOL:
+            snprintf(label, size, "MEZCLA");
+            snprintf(value, size, "%s", sRandoPoolNames[gPcConfig.randoPool % RANDO_POOL_COUNT]);
+            break;
+
+        case ITEM_RANDO_CURRENT:
+        {
+            uint32_t seed = 0;
+
+            PcGameRandoSeed(&seed);
+            snprintf(label, size, "PARTIDA ACTUAL");
+            snprintf(value, size, "%09u", (unsigned)seed);
+            break;
+        }
+
+        case ITEM_RANDO_START:
+            snprintf(label, size, "COMENZAR");
             break;
 
         default:
@@ -598,11 +732,24 @@ void PcMenuDraw(uint32_t* dst)
         {
             char shown[48];
 
-            if (i == sSelected && sItems[i] < ITEM_BIND)
+            if (i == sSelected && sItems[i] < ITEM_BIND && sSeedDigit < 0 && sItems[i] != ITEM_RANDO_CURRENT)
                 snprintf(shown, sizeof(shown), "<%s>", value);
             else
                 snprintf(shown, sizeof(shown), "%s", value);
             PcDrawText(dst, panelX + panelW - 8 - PcTextWidth(shown), y, shown, color);
+
+            /* The digit of the seed being edited is underlined */
+            if (i == sSelected && sSeedDigit >= 0)
+            {
+                char before[16];
+                char digit[2] = { value[sSeedDigit], '\0' };
+                int x = panelX + panelW - 8 - PcTextWidth(shown);
+
+                snprintf(before, sizeof(before), "%.*s", sSeedDigit, value);
+                if (sSeedDigit > 0)
+                    x += PcTextWidth(before) + 1;
+                PcFillRect(dst, x, y + 8, PcTextWidth(digit), 1, COLOR_SELECTED);
+            }
         }
     }
 
@@ -611,6 +758,8 @@ void PcMenuDraw(uint32_t* dst)
 
         if (sWaitingBind >= 0)
             hint = "PULSA TECLA O BOTON   ESC: CANCELAR";
+        else if (sSeedDigit >= 0)
+            hint = "ARRIBA/ABAJO: DIGITO   <>: MOVER";
         else if (sSection == &sSections[PC_MENU_SECTION_CONTROLS])
             hint = "ACEPTAR: ASIGNAR   ESC: VOLVER";
         PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - 12, hint, COLOR_DIM);

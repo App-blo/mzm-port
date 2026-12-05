@@ -7,6 +7,7 @@
 #include "save_file.h"
 #include "color_effects.h"
 #include "time_attack.h"
+#include "pc_rando_game.h"
 
 #include "data/shortcut_pointers.h"
 #include "data/text_data.h"
@@ -73,6 +74,18 @@ static void FileSelectFindFirstNonEmptyFile(FileSelectCursorPosition* pFileNumbe
 static u8 FileSelectUpdateSubMenu(void);
 static u8 FileSelectProcessFileSelection(void);
 static void unk_7e3fc(u8 param_1, u8 param_2);
+#ifdef PLATFORM_PC
+// The difficulty menu ends with RANDOM, after NORMAL or HARD
+#define FileSelectRandomDifficultyIndex() (FILE_SELECT_DATA.difficultyMessage == 0x13 ? 3 : 2)
+
+// PC port settings (platform/pc/pc_menu.c)
+void PcMenuOpenSection(s32 section);
+s32 PcMenuTakeRandoStart(void);
+#define PC_MENU_SECTION_RANDOMIZER_START 6
+
+// The randomizer settings were opened from the difficulty menu
+static boolu8 sFileSelectPcRandoMenuOpen;
+#endif // PLATFORM_PC
 static u32 FileSelectUpdateTilemap(TilemapRequest request);
 static void unk_7eedc(u16* pTilemap);
 
@@ -2686,9 +2699,6 @@ static void OptionsSetupTiletable(void)
 }
 
 #ifdef PLATFORM_PC
-// PC port settings (platform/pc/pc_menu.c)
-void PcMenuOpenSection(s32 section);
-
 #define PC_MENU_SECTION_VIDEO 1
 #define PC_MENU_SECTION_AUDIO 2
 #define PC_MENU_SECTION_LANGUAGE 3
@@ -5790,6 +5800,19 @@ static u8 FileSelectUpdateSubMenu(void)
                         {
                             gSaveFilesInfo[gMostRecentSaveFile].exists = FALSE;
                             gSaveFilesInfo[gMostRecentSaveFile].difficulty = FILE_SELECT_DATA.fileSelectCursors.difficulty;
+#ifdef PLATFORM_PC
+                            // RANDOM is the last line of the difficulty menu: a normal game with shuffled items
+                            if (FILE_SELECT_DATA.fileSelectCursors.completedFileOptions != 2 &&
+                                FILE_SELECT_DATA.fileSelectCursors.difficulty == FileSelectRandomDifficultyIndex())
+                            {
+                                gSaveFilesInfo[gMostRecentSaveFile].difficulty = DIFF_NORMAL;
+                                PcRandoRequestNewGame(TRUE);
+                            }
+                            else
+                            {
+                                PcRandoRequestNewGame(FALSE);
+                            }
+#endif // PLATFORM_PC
                             gSaveFilesInfo[gMostRecentSaveFile].timeAttack = FILE_SELECT_DATA.fileSelectCursors.completedFileOptions == 2;
 
                             // On JP, the language is updated based on whether Japanese or hiragana was chosen.
@@ -6455,6 +6478,31 @@ static u8 FileSelectProcessFileSelection(void)
         case 30:
             action = UCHAR_MAX;
 
+#ifdef PLATFORM_PC
+            // RANDOM opens the randomizer settings first: the game starts when they close with START
+            if (sFileSelectPcRandoMenuOpen)
+            {
+                sFileSelectPcRandoMenuOpen = FALSE;
+                if (PcMenuTakeRandoStart())
+                {
+                    unk_7e3fc(2, 0x80);
+                    FILE_SELECT_DATA.subMenuTimer = 0;
+                    FILE_SELECT_DATA.unk_3A = 4;
+                    FILE_SELECT_DATA.subMenuStage = 34;
+                }
+                break;
+            }
+
+            if ((gChangedInput & KEY_A) &&
+                FILE_SELECT_DATA.fileSelectCursors.difficulty == FileSelectRandomDifficultyIndex())
+            {
+                FileSelectPlayMenuSound(MENU_SOUND_REQUEST_SUB_MENU_CURSOR);
+                PcMenuOpenSection(PC_MENU_SECTION_RANDOMIZER_START);
+                sFileSelectPcRandoMenuOpen = TRUE;
+                break;
+            }
+#endif // PLATFORM_PC
+
             if (gChangedInput)
             {
                 if (gChangedInput & KEY_A)
@@ -6481,6 +6529,13 @@ static u8 FileSelectProcessFileSelection(void)
                 }
                 else if (gChangedInput & KEY_DOWN)
                 {
+#ifdef PLATFORM_PC
+                    if (FILE_SELECT_DATA.fileSelectCursors.difficulty < FileSelectRandomDifficultyIndex())
+                    {
+                        action = ++FILE_SELECT_DATA.fileSelectCursors.difficulty;
+                        FileSelectPlayMenuSound(MENU_SOUND_REQUEST_SUB_MENU_CURSOR);
+                    }
+#else
                     if (FILE_SELECT_DATA.difficultyMessage == 0x13)
                     {
                         if (FILE_SELECT_DATA.fileSelectCursors.difficulty <= 1)
@@ -6494,6 +6549,7 @@ static u8 FileSelectProcessFileSelection(void)
                         action = ++FILE_SELECT_DATA.fileSelectCursors.difficulty;
                         FileSelectPlayMenuSound(MENU_SOUND_REQUEST_SUB_MENU_CURSOR);
                     }
+#endif // PLATFORM_PC
                 }
             }
 
@@ -6759,7 +6815,11 @@ static void unk_7e3fc(u8 param_1, u8 param_2)
                 FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].exists = FALSE;
             }
 
+#ifdef PLATFORM_PC
+            else if (param_2 == 0 || param_2 == 1 || param_2 == 2 || param_2 == 3)
+#else
             else if (param_2 == 0 || param_2 == 1 || param_2 == 2)
+#endif // PLATFORM_PC
             {
                 FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].priority = BGCNT_HIGH_PRIORITY;
                 FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].boundBackground = 0;
@@ -6769,8 +6829,18 @@ static void unk_7e3fc(u8 param_1, u8 param_2)
                     FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].yPosition = BLOCK_SIZE * 2 + 24;
                 else if (param_2 == 1)
                     FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].yPosition = BLOCK_SIZE * 3 + 24;
+#ifdef PLATFORM_PC
+                else if (param_2 == 3)
+                    FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].yPosition = BLOCK_SIZE * 5 + 24;
+#endif // PLATFORM_PC
                 else
                     FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].yPosition = BLOCK_SIZE * 4 + 24;
+
+#ifdef PLATFORM_PC
+                // With HARD and RANDOM the menu has no title line (the panel holds 4 lines)
+                if (FILE_SELECT_DATA.difficultyMessage == 0x13)
+                    FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].yPosition -= BLOCK_SIZE;
+#endif // PLATFORM_PC
 
                 if (FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3].oamId != FILE_SELECT_OAM_ID_CURSOR_IDLE)
                     UpdateMenuOamDataId(&FILE_SELECT_DATA.fileScreenOam[FILE_SELECT_OAM_3], FILE_SELECT_OAM_ID_CURSOR_IDLE);

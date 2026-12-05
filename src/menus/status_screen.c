@@ -1,5 +1,8 @@
 #include "event.h"
 #include "menus/status_screen.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "menus/pause_screen.h"
 #include "dma.h"
 
@@ -25,6 +28,18 @@
 #include "structs/samus.h"
 #include "structs/text.h"
 #include "structs/menus/pause_screen.h"
+
+/*
+ * Whether the unknown items (plasma beam, gravity suit, space jump) are shown as unknown. PC: in
+ * a random game they work as soon as they are collected, so they are shown as known
+ */
+#ifdef PLATFORM_PC
+#define STATUS_UNKNOWN_ITEMS_HIDDEN (gEquipment.suitType != SUIT_FULLY_POWERED && !PcRandoUnknownItemsUsable())
+#define STATUS_UNKNOWN_ITEMS_SHOWN (gEquipment.suitType == SUIT_FULLY_POWERED || PcRandoUnknownItemsUsable())
+#else // !PLATFORM_PC
+#define STATUS_UNKNOWN_ITEMS_HIDDEN (gEquipment.suitType != SUIT_FULLY_POWERED)
+#define STATUS_UNKNOWN_ITEMS_SHOWN (gEquipment.suitType == SUIT_FULLY_POWERED)
+#endif // PLATFORM_PC
 
 extern const u8* sStatusScreenFlagsOrderPointers[4];
 
@@ -373,14 +388,14 @@ void PauseDebugToggleAbility(u8 isActivation, u8 group, u8 abilityNum)
     {
         pActivation = &gEquipment.beamBombsActivation;
         pAbility = &gEquipment.beamBombs;
-        if (isActivation && gEquipment.suitType != SUIT_FULLY_POWERED && flag & BBF_PLASMA_BEAM)
+        if (isActivation && STATUS_UNKNOWN_ITEMS_HIDDEN && flag & BBF_PLASMA_BEAM)
             toggle = FALSE;
     }
     else if (group - start <= PAUSE_DEBUG_GROUP_MISC - start)
     {
         pActivation = &gEquipment.suitMiscActivation;
         pAbility = &gEquipment.suitMisc;
-        if (isActivation && gEquipment.suitType != SUIT_FULLY_POWERED && flag & (SMF_SPACE_JUMP | SMF_GRAVITY_SUIT))
+        if (isActivation && STATUS_UNKNOWN_ITEMS_HIDDEN && flag & (SMF_SPACE_JUMP | SMF_GRAVITY_SUIT))
             toggle = FALSE;
     }
     else
@@ -1772,6 +1787,14 @@ void UpdateSuitType(SuitType newSuit)
             gEquipment.currentEnergy = gEquipment.maxEnergy;
             gEquipment.beamBombsActivation = gEquipment.beamBombs & ~BBF_PLASMA_BEAM;
             gEquipment.suitMiscActivation = gEquipment.suitMisc & ~(SMF_SPACE_JUMP | SMF_GRAVITY_SUIT);
+#ifdef PLATFORM_PC
+            // Randomizer: the unknown items work as soon as they are collected
+            if (PcRandoUnknownItemsUsable())
+            {
+                gEquipment.beamBombsActivation = gEquipment.beamBombs;
+                gEquipment.suitMiscActivation = gEquipment.suitMisc;
+            }
+#endif // PLATFORM_PC
             break;
 
         case SUIT_FULLY_POWERED:
@@ -2158,7 +2181,7 @@ void StatusScreenSetBeamsVisibility(u16* pTilemap)
         srcPosition = 0;
 
         if (sStatusScreenFlagsOrderPointers[ABILITY_GROUP_BEAMS][i] == BBF_PLASMA_BEAM &&
-            (gEquipment.suitType != SUIT_FULLY_POWERED || gPauseScreenFlag == PAUSE_SCREEN_FULLY_POWERED_SUIT_ITEMS))
+            (STATUS_UNKNOWN_ITEMS_HIDDEN || gPauseScreenFlag == PAUSE_SCREEN_FULLY_POWERED_SUIT_ITEMS))
         {
             j = 9;
             srcPosition = 10;
@@ -2248,7 +2271,7 @@ void StatusScreenSetSuitsVisibility(u16* pTilemap)
         j = i;
 
         if (sStatusScreenFlagsOrderPointers[ABILITY_GROUP_SUITS][i] == SMF_GRAVITY_SUIT &&
-            (gEquipment.suitType != SUIT_FULLY_POWERED || gPauseScreenFlag == PAUSE_SCREEN_FULLY_POWERED_SUIT_ITEMS))
+            (STATUS_UNKNOWN_ITEMS_HIDDEN || gPauseScreenFlag == PAUSE_SCREEN_FULLY_POWERED_SUIT_ITEMS))
         {
             j = 3;
         }
@@ -2325,7 +2348,7 @@ void StatusScreenSetMiscsVisibility(u16* pTilemap)
 
         if (sStatusScreenFlagsOrderPointers[ABILITY_GROUP_MISC][i] == SMF_SPACE_JUMP)
         {
-            if (gEquipment.suitType != SUIT_FULLY_POWERED)
+            if (STATUS_UNKNOWN_ITEMS_HIDDEN)
                 k = -1;
             else if (gPauseScreenFlag == PAUSE_SCREEN_FULLY_POWERED_SUIT_ITEMS)
                 k = -1;
@@ -3334,7 +3357,7 @@ DescriptionTextId StatusScreenGetCurrentEquipmentSelected(u8 statusSlot)
                 else if (activation & BBF_PLASMA_BEAM)
                 {
                     // Handle unknown item
-                    if (gEquipment.suitType == SUIT_FULLY_POWERED)
+                    if (STATUS_UNKNOWN_ITEMS_SHOWN)
                         descriptionTextId = DESCRIPTION_TEXT_PLASMA_BEAM;
                     else
                         descriptionTextId = DESCRIPTION_TEXT_UNKNOWN_ITEM;
@@ -3384,7 +3407,7 @@ DescriptionTextId StatusScreenGetCurrentEquipmentSelected(u8 statusSlot)
                 else if (activation & SMF_GRAVITY_SUIT)
                 {
                     // Handle unknown item
-                    if (gEquipment.suitType == SUIT_FULLY_POWERED)
+                    if (STATUS_UNKNOWN_ITEMS_SHOWN)
                         descriptionTextId = DESCRIPTION_TEXT_GRAVITY_SUIT;
                     else
                         descriptionTextId = DESCRIPTION_TEXT_UNKNOWN_ITEM;
@@ -3428,7 +3451,7 @@ DescriptionTextId StatusScreenGetCurrentEquipmentSelected(u8 statusSlot)
                 else if (activation & SMF_SPACE_JUMP)
                 {
                     // Handle unknown item
-                    if (gEquipment.suitType == SUIT_FULLY_POWERED)
+                    if (STATUS_UNKNOWN_ITEMS_SHOWN)
                         descriptionTextId = DESCRIPTION_TEXT_SPACE_JUMP;
                     else
                         descriptionTextId = DESCRIPTION_TEXT_UNKNOWN_ITEM;
@@ -3541,7 +3564,7 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
 
             if (flag == BBF_PLASMA_BEAM)
             {
-                if (gEquipment.suitType != SUIT_FULLY_POWERED)
+                if (STATUS_UNKNOWN_ITEMS_HIDDEN)
                     flag = 0;
             }
             break;
@@ -3563,7 +3586,7 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
 
             if (flag == SMF_GRAVITY_SUIT)
             {
-                if (gEquipment.suitType != SUIT_FULLY_POWERED)
+                if (STATUS_UNKNOWN_ITEMS_HIDDEN)
                     flag = 0;
             }
 
@@ -3577,7 +3600,7 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
 
             if (flag == SMF_SPACE_JUMP)
             {
-                if (gEquipment.suitType != SUIT_FULLY_POWERED)
+                if (STATUS_UNKNOWN_ITEMS_HIDDEN)
                     flag = 0;
             }
             break;
@@ -3665,7 +3688,7 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
                 break;
 
             case ABILITY_GROUP_MISC:
-                if (flag == SMF_SPACE_JUMP && gEquipment.suitType != SUIT_FULLY_POWERED)
+                if (flag == SMF_SPACE_JUMP && STATUS_UNKNOWN_ITEMS_HIDDEN)
                     isActivated = UCHAR_MAX;
         }
 

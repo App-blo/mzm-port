@@ -69,6 +69,7 @@ int32_t gPcHudOamCount;
 extern uint16_t gBg1XPosition;
 /* pc_game_hooks.c */
 int PcGameWantsWideView(void);
+void PcGameFrame(void);
 
 static int PcClampWideMargin(int margin)
 {
@@ -170,6 +171,7 @@ void PcRunFrame(void)
     uint16_t keys;
 
     /* V-blank */
+    PcGameFrame();
     PcSetVCount(GBA_SCREEN_H);
     if (PcInterruptEnabled(IE_VBLANK, DISPSTAT_VBLANK_IRQ))
         PcCallInterrupt(INTR_INDEX_VBLANK);

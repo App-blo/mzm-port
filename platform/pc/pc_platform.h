@@ -131,6 +131,10 @@ void* PcDmaState(size_t* size);
 void PcRunMainLoopFrame(void);
 /* pc_game_hooks.c */
 int PcGameCanSuspend(void);
+/* Randomizer: the seed of the current game, when it is random */
+int PcGameRandoSeed(uint32_t* seed);
+/* Randomizer: a new seed (never 0) */
+uint32_t PcRandoFreshSeed(void);
 void PcGameRefreshTilemaps(void);
 
 /* ---- Settings (pc_config.c), saved in mzm.ini next to the game ---- */
@@ -152,6 +156,8 @@ struct PcConfig {
     int volume;           /* 0 to 100 */
     int language;         /* 0 = the system's language, 1 = English ... 5 = Spanish (European version) */
     int suspend;          /* 1 = closing during gameplay saves a suspend point */
+    int randoSeed;        /* Randomizer: seed of new random games, 0 = a new one each time */
+    int randoPool;        /* Randomizer: what is shuffled (enum PcRandoPool) */
     /* Controls, indexed by GBA key bit (PC_KEY_*): keyboard scancode and gamepad input (PC_PAD_*) */
     int keyBind[PC_KEY_COUNT];
     int padBind[PC_KEY_COUNT];
@@ -190,6 +196,8 @@ enum PcMenuSection {
     PC_MENU_SECTION_AUDIO,
     PC_MENU_SECTION_LANGUAGE,
     PC_MENU_SECTION_CONTROLS,
+    PC_MENU_SECTION_RANDOMIZER,        /* settings of new random games */
+    PC_MENU_SECTION_RANDOMIZER_START,  /* the same, when a random game is about to start */
 };
 
 void PcMenuOpen(void);
@@ -198,6 +206,8 @@ void PcMenuOpenSection(int section);
 int PcMenuIsOpen(void);
 /* Whether the menu waits for a key or button to assign to a control */
 int PcMenuIsWaitingBind(void);
+/* Whether the randomizer section closed with START (and forgets it) */
+int PcMenuTakeRandoStart(void);
 /* Gives the menu the key / button pressed while it waits (code < 0: cancel) */
 void PcMenuBind(int device, int code);
 /* Applies one input; settings changes are applied right away through the callbacks below */

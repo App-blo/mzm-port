@@ -1,4 +1,7 @@
 #include "sprites_ai/morph_ball.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "macros.h"
 
 #include "data/sprites/morph_ball.h"
@@ -21,7 +24,12 @@
  */
 static void MorphBallInit(void)
 {
+#ifdef PLATFORM_PC
+    // Randomizer: whether the item placed here was taken
+    if (PcRandoTakenHere() >= 0 ? PcRandoTakenHere() : (gEquipment.suitMisc & SMF_MORPH_BALL))
+#else // !PLATFORM_PC
     if (gEquipment.suitMisc & SMF_MORPH_BALL)
+#endif // PLATFORM_PC
     {
         gCurrentSprite.status = 0;
         return;
@@ -68,6 +76,19 @@ static void MorphBallGet(void)
 
         gCurrentSprite.work0 = 0;
 
+#ifdef PLATFORM_PC
+        {
+            // Randomizer: the item placed here
+            s32 pcMessage = PcRandoCollectHere();
+
+            if (pcMessage >= 0)
+            {
+                SpriteSpawnPrimary(PSPRITE_MESSAGE_BANNER, pcMessage, SPRITE_GFX_SLOT_SPECIAL,
+                    gCurrentSprite.yPosition, gCurrentSprite.xPosition, 0);
+                return;
+            }
+        }
+#endif // PLATFORM_PC
         // Give morph ball
         gEquipment.suitMisc |= SMF_MORPH_BALL;
 

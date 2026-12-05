@@ -1,4 +1,9 @@
 #include "save_file.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+// Testing (headless, platform/pc/pc_game_hooks.c): a new game may start somewhere else
+void PcGameTestStart(void);
+#endif // PLATFORM_PC
 #include "callbacks.h"
 #include "dma.h"
 #include "macros.h"
@@ -729,6 +734,10 @@ void SramWrite_ToEwram(void)
     pFile->difficulty = gDifficulty;
     pFile->useMotherShipDoor = gUseMotherShipDoors;
     pFile->timeAttack = gTimeAttackFlag;
+#ifdef PLATFORM_PC
+    // Randomizer: seed and placement in the free space
+    PcRandoWriteSave(pFile->freeSpace);
+#endif // PLATFORM_PC
 
     for (i = 0; i < MAX_AMOUNT_OF_AREAS; i++)
         pFile->numberOfNeverReformBlocksBroken[i] = gNumberOfNeverReformBlocks[i];
@@ -818,6 +827,9 @@ void SramRead_FromEwram(void)
     gDifficulty = pFile->difficulty;
     gUseMotherShipDoors = pFile->useMotherShipDoor;
     gTimeAttackFlag = pFile->timeAttack;
+#ifdef PLATFORM_PC
+    PcRandoReadSave(pFile->freeSpace);
+#endif // PLATFORM_PC
 
     for (i = 0; i < MAX_AMOUNT_OF_AREAS; i++)
         gNumberOfNeverReformBlocks[i] = pFile->numberOfNeverReformBlocksBroken[i];
@@ -1780,6 +1792,12 @@ void SramLoad_DemoRamValues(u8 loadSamusData, u8 demoNumber)
 
     pDemo = sDemoRamDataPointers[demoNumber];
 
+#ifdef PLATFORM_PC
+    // The demos play the original game, even after a random one
+    PcRandoRequestNewGame(FALSE);
+    PcRandoOnNewFile();
+#endif // PLATFORM_PC
+
     if (loadSamusData == FALSE)
     {
         gCurrentArea = pDemo->currentArea;
@@ -2149,6 +2167,12 @@ void Sram_CheckLoadSaveFile(void)
         gTimeAttackFlag = gSaveFilesInfo[gMostRecentSaveFile].timeAttack;
         gUseMotherShipDoors = FALSE;
         gShipLandingFlag = TRUE;
+#ifdef PLATFORM_PC
+        // Randomizer: a new game on the RANDOM difficulty gets its items shuffled
+        PcRandoOnNewFile();
+        // Testing (headless): may start somewhere else
+        PcGameTestStart();
+#endif // PLATFORM_PC
     }
     else
     {

@@ -1181,8 +1181,16 @@ const u16 sJapaneseText_FileScreen_EraseAll[] = INCTEXT("すべての「サム�
 const u16 sJapaneseText_FileScreen_ContinueNew[] = INCTEXT("つづきから\nはじめから");
 const u16 sJapaneseText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("つづきから\nはじめから\nタイムアタックモードではじめから");
 const u16 sJapaneseText_FileScreen_MessageOption[] = INCTEXT("メッセージは？\n　オトナむき (漢字あり)\n　コドモむき (ひらがな)");
+#ifdef PLATFORM_PC
+const u16 sJapaneseText_FileScreen_Difficulty[] = INCTEXT("ゲームレベル\n　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]\n　RANDOM");
+#else
 const u16 sJapaneseText_FileScreen_Difficulty[] = INCTEXT("ゲームレベル\n　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sJapaneseText_FileScreen_DifficultyHard[] = INCTEXT("　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]\n　HARD　　{GAP(5)}[むずかしい]\n　RANDOM");
+#else
 const u16 sJapaneseText_FileScreen_DifficultyHard[] = INCTEXT("ゲームレベル\n　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]\n　HARD　　{GAP(5)}[むずかしい]");
+#endif // PLATFORM_PC
 const u16 sJapaneseText_FileScreen_EraseFileConfirm[] = INCTEXT("これまでのセーブデータは　きえて\nしまいます。よろしいですか？\n(   はきえません)\n　　　　はい     いいえ");
 const u16 sJapaneseText_FileScreen_LinkingPleaseWait[] = INCTEXT("つうしんちゅうです。\nしばらくおまちください。");
 const u16 sJapaneseText_FileScreen_UnableToDetectFusion[] = INCTEXT("メトロイドフュージョンの\nカートリッジが\nみつかりませんでした。");
@@ -1319,8 +1327,16 @@ const u16 sHiraganaText_FileScreen_EraseAll[] = INCTEXT("すべての「サム�
 const u16 sHiraganaText_FileScreen_ContinueNew[] = INCTEXT("つづきから\nはじめから");
 const u16 sHiraganaText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("つづきから\nはじめから\nタイムアタックモードではじめから");
 const u16 sHiraganaText_FileScreen_MessageOption[] = INCTEXT("メッセージは？\n　オトナむき (漢字あり)\n　コドモむき (ひらがな)");
+#ifdef PLATFORM_PC
+const u16 sHiraganaText_FileScreen_Difficulty[] = INCTEXT("ゲームレベル\n　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]\n　RANDOM");
+#else
 const u16 sHiraganaText_FileScreen_Difficulty[] = INCTEXT("ゲームレベル\n　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sHiraganaText_FileScreen_DifficultyHard[] = INCTEXT("　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]\n　HARD　　{GAP(5)}[むずかしい]\n　RANDOM");
+#else
 const u16 sHiraganaText_FileScreen_DifficultyHard[] = INCTEXT("ゲームレベル\n　EASY　　　[やさしい]\n　NORMAL{GAP(2)}[ふつう]\n　HARD　　{GAP(5)}[むずかしい]");
+#endif // PLATFORM_PC
 const u16 sHiraganaText_FileScreen_EraseFileConfirm[] = INCTEXT("これまでのセーブデータは　きえて\nしまいます。よろしいですか？\n(   はきえません)\n　　　　はい     いいえ");
 const u16 sHiraganaText_FileScreen_LinkingPleaseWait[] = INCTEXT("つうしんちゅうです。\nしばらくおまちください。");
 const u16 sHiraganaText_FileScreen_UnableToDetectFusion[] = INCTEXT("メトロイドフュージョンの\nカートリッジが\nみつかりませんでした。");
@@ -1475,8 +1491,16 @@ const u16 sEnglishText_FileScreen_EraseAll[] = INCTEXT("OK to erase all Samus\ns
 const u16 sEnglishText_FileScreen_ContinueNew[] = INCTEXT("Continue\nNew");
 const u16 sEnglishText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("Continue\nNew\nNew Time Attack");
 const u16 sEnglishText_FileScreen_MessageOption[] = INCTEXT("Message Options\n  Kanji\n  Hiragana");
+#ifdef PLATFORM_PC
+const u16 sEnglishText_FileScreen_Difficulty[] = INCTEXT("Difficulty Setting\n  EASY\n  NORMAL\n  RANDOM");
+#else
 const u16 sEnglishText_FileScreen_Difficulty[] = INCTEXT("Difficulty Setting\n  EASY\n  NORMAL");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sEnglishText_FileScreen_DifficultyHard[] = INCTEXT("  EASY\n  NORMAL\n  HARD\n  RANDOM");
+#else
 const u16 sEnglishText_FileScreen_DifficultyHard[] = INCTEXT("Difficulty Level\n  EASY\n  NORMAL\n  HARD");
+#endif // PLATFORM_PC
 #ifdef REGION_EU
 const u16 sEnglishText_FileScreen_EraseFileConfirm[] = INCTEXT("OK to erase all saved\ndata？\n(　　　 will not be erased.)\n{GAP(24)}Yes{GAP(30)}No");
 #else // !REGION_EU
@@ -1631,8 +1655,16 @@ const u16 sGermanText_FileScreen_EraseAll[] = INCTEXT("Wirklich alle Speicherdat
 const u16 sGermanText_FileScreen_ContinueNew[] = INCTEXT("Fortsetzen\nNeu beginnen");
 const u16 sGermanText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("Fortsetzen\nNeu beginnen\nTime Attack beginnen");
 const u16 sGermanText_FileScreen_MessageOption[] = INCTEXT("Message Options\n  Kanji\n  Hiragana");
+#ifdef PLATFORM_PC
+const u16 sGermanText_FileScreen_Difficulty[] = INCTEXT("Schwierigkeitseinstellung\n  LEICHT\n  NORMAL\n  ZUFALL");
+#else
 const u16 sGermanText_FileScreen_Difficulty[] = INCTEXT("Schwierigkeitseinstellung\n  LEICHT\n  NORMAL");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sGermanText_FileScreen_DifficultyHard[] = INCTEXT("  LEICHT\n  NORMAL\n  SCHWER\n  ZUFALL");
+#else
 const u16 sGermanText_FileScreen_DifficultyHard[] = INCTEXT("Schwierigkeitseinstellung\n  LEICHT\n  NORMAL\n  SCHWER");
+#endif // PLATFORM_PC
 const u16 sGermanText_FileScreen_EraseFileConfirm[] = INCTEXT("Wirklich alle gespeicherten\nDaten löschen？\n(    　　　bleibt bestehen.)\n{GAP(24)}Ja{GAP(36)}Nein");
 const u16 sGermanText_FileScreen_LinkingPleaseWait[] = INCTEXT("Verbinde...\nBitte warten.");
 const u16 sGermanText_FileScreen_UnableToDetectFusion[] = INCTEXT("Kein Metroid Fusion-\nModul gefunden.");
@@ -1771,8 +1803,16 @@ const u16 sFrenchText_FileScreen_EraseAll[] = INCTEXT("Effacer toutes les donné
 const u16 sFrenchText_FileScreen_ContinueNew[] = INCTEXT("Continuer\nNouveau");
 const u16 sFrenchText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("Continuer\nNouveau\nNouveau contre-la-montre");
 const u16 sFrenchText_FileScreen_MessageOption[] = INCTEXT("Options message \n  Kanji\n  Hiragana");
+#ifdef PLATFORM_PC
+const u16 sFrenchText_FileScreen_Difficulty[] = INCTEXT("Niveau de difficulté\n  FACILE\n  NORMAL\n  ALÉATOIRE");
+#else
 const u16 sFrenchText_FileScreen_Difficulty[] = INCTEXT("Niveau de difficulté\n  FACILE\n  NORMAL");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sFrenchText_FileScreen_DifficultyHard[] = INCTEXT(" FACILE\n NORMAL\n DIFFICILE\n ALÉATOIRE");
+#else
 const u16 sFrenchText_FileScreen_DifficultyHard[] = INCTEXT("Niveau de difficulté\n FACILE\n NORMAL\n DIFFICILE");
+#endif // PLATFORM_PC
 const u16 sFrenchText_FileScreen_EraseFileConfirm[] = INCTEXT("Effacer toutes les\ndonnées sauvegardées？\n(　　　ne sera pas effacé.)\n{GAP(24)}Oui{GAP(33)}Non");
 const u16 sFrenchText_FileScreen_LinkingPleaseWait[] = INCTEXT("Connexion en cours...\nVeuillez patienter.");
 const u16 sFrenchText_FileScreen_UnableToDetectFusion[] = INCTEXT("Aucune cartouche du\njeu Metroid Fusion\nn'a été détectée.");
@@ -1911,8 +1951,16 @@ const u16 sItalianText_FileScreen_EraseAll[] = INCTEXT("Vuoi cancellare tutti i 
 const u16 sItalianText_FileScreen_ContinueNew[] = INCTEXT("Continua\nNuovo");
 const u16 sItalianText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("Continua\nNuovo\nNuova prova a tempo");
 const u16 sItalianText_FileScreen_MessageOption[] = INCTEXT("Lingua\n  Italiano");
+#ifdef PLATFORM_PC
+const u16 sItalianText_FileScreen_Difficulty[] = INCTEXT("Livello di difficoltà\n  FACILE\n  NORMALE\n  CASUALE");
+#else
 const u16 sItalianText_FileScreen_Difficulty[] = INCTEXT("Livello di difficoltà\n  FACILE\n  NORMALE");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sItalianText_FileScreen_DifficultyHard[] = INCTEXT("  FACILE\n  NORMALE\n  DIFFICILE\n  CASUALE");
+#else
 const u16 sItalianText_FileScreen_DifficultyHard[] = INCTEXT("Livello di difficoltà\n  FACILE\n  NORMALE\n  DIFFICILE");
+#endif // PLATFORM_PC
 const u16 sItalianText_FileScreen_EraseFileConfirm[] = INCTEXT("Vuoi cancellare tutti i\ndati di gioco salvati？\n　　　　non sarà cancellato.\n{GAP(24)}Sì{GAP(38)}No");
 const u16 sItalianText_FileScreen_LinkingPleaseWait[] = INCTEXT("Collegamento in corso...\nAttendere.");
 const u16 sItalianText_FileScreen_UnableToDetectFusion[] = INCTEXT("Cassetta di gioco di\nMetroid Fusion non\nrilevata.");
@@ -2049,8 +2097,16 @@ const u16 sSpanishText_FileScreen_EraseAll[] = INCTEXT("¿Quieres borrar todos l
 const u16 sSpanishText_FileScreen_ContinueNew[] = INCTEXT("Continuar\nNuevo");
 const u16 sSpanishText_FileScreen_ContinueNewTimeAttack[] = INCTEXT("Continuar\nNuevo\nNuevo reto de tiempo");
 const u16 sSpanishText_FileScreen_MessageOption[] = INCTEXT("Opciones de mensaje\n  Kanji\n  Hiragana");
+#ifdef PLATFORM_PC
+const u16 sSpanishText_FileScreen_Difficulty[] = INCTEXT("Dificultad\n  FÁCIL\n  NORMAL\n  ALEATORIO");
+#else
 const u16 sSpanishText_FileScreen_Difficulty[] = INCTEXT("Dificultad\n  FÁCIL\n  NORMAL");
+#endif // PLATFORM_PC
+#ifdef PLATFORM_PC
+const u16 sSpanishText_FileScreen_DifficultyHard[] = INCTEXT("  FÁCIL\n  NORMAL\n  DIFÍCIL\n  ALEATORIO");
+#else
 const u16 sSpanishText_FileScreen_DifficultyHard[] = INCTEXT("Nivel de dificultad\n  FÁCIL\n  NORMAL\n  DIFÍCIL");
+#endif // PLATFORM_PC
 const u16 sSpanishText_FileScreen_EraseFileConfirm[] = INCTEXT("¿Quieres borrar todos\nlos datos guardados？\n(　　　no se borrará).\n{GAP(24)}Sí{GAP(38)}No");
 const u16 sSpanishText_FileScreen_LinkingPleaseWait[] = INCTEXT("Conectando...\nEspera un momento.");
 const u16 sSpanishText_FileScreen_UnableToDetectFusion[] = INCTEXT("No se ha detectado\nningún cartucho de\nMetroid Fusion.");

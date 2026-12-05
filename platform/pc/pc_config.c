@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "pc_platform.h"
 
 struct PcConfig gPcConfig = {
@@ -53,6 +54,8 @@ static const struct PcConfigKey sKeys[] = {
     { "volume", &gPcConfig.volume, 0, 100 },
     { "language", &gPcConfig.language, 0, 5 },
     { "suspend", &gPcConfig.suspend, 0, 1 },
+    { "rando_seed", &gPcConfig.randoSeed, 0, 999999999 },
+    { "rando_pool", &gPcConfig.randoPool, 0, 3 },
     { "key_a", &gPcConfig.keyBind[0], 0, 511 },
     { "key_b", &gPcConfig.keyBind[1], 0, 511 },
     { "key_select", &gPcConfig.keyBind[2], 0, 511 },
@@ -160,4 +163,33 @@ void PcConfigSave(void)
             fprintf(f, "%s = %d\n", sKeys[i].name, *sKeys[i].value);
     }
     fclose(f);
+}
+
+uint32_t PcRandoFreshSeed(void);
+
+/* Randomizer: seed of a new random game (MZM_RANDO_SEED for the tests) */
+uint32_t PcRandoChooseSeed(void)
+{
+    const char* env = getenv("MZM_RANDO_SEED");
+
+    if (env != NULL)
+        return (uint32_t)strtoul(env, NULL, 10);
+    if (gPcConfig.randoSeed != 0)
+        return (uint32_t)gPcConfig.randoSeed;
+
+    return PcRandoFreshSeed();
+}
+
+/* A new seed, never 0 (that means "a new one each time" in the settings) */
+uint32_t PcRandoFreshSeed(void)
+{
+    static uint32_t sCounter;
+
+    return ((uint32_t)time(NULL) * 2654435761u ^ (uint32_t)clock() ^ ++sCounter * 40503u) % 999999999u + 1;
+}
+
+/* Randomizer: what a new random game shuffles */
+int32_t PcRandoChoosePool(void)
+{
+    return gPcConfig.randoPool;
 }

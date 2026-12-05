@@ -1,5 +1,8 @@
 #include "pc_widescreen.h"
 #include "room.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 #include "dma.h"
 #include "gba.h"
 #include "event.h"
@@ -253,6 +256,11 @@ void RoomLoadTileset(void)
     CallLZ77UncompVram(entry.pBackgroundGraphics, VRAM_BASE + 0xfde0 - backgroundGfxSize);
     BitFill(3, 0, VRAM_BASE + 0xFFE0, 0x20, 32);
 
+#ifdef PLATFORM_PC
+    // Randomizer: the abilities shown in tank blocks (the common tilemap and VRAM were reloaded)
+    PcRandoRefreshGfx();
+#endif // PLATFORM_PC
+
     if (gPauseScreenFlag != PAUSE_SCREEN_NONE)
         return;
 
@@ -406,6 +414,11 @@ void RoomLoadBackgrounds(void)
 void RoomRemoveNeverReformBlocksAndCollectedTanks(void)
 {
 	BlockRemoveNeverReformBlocks();
+#ifdef PLATFORM_PC
+	// Randomizer: the items of the room's tank blocks (the collected ones are removed after)
+	if (gPauseScreenFlag == PAUSE_SCREEN_NONE)
+		PcRandoRoomLoad();
+#endif // PLATFORM_PC
 	BgClipRemoveCollectedTanks();
 }
 
