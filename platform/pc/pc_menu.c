@@ -1,0 +1,473 @@
+/*
+ * Options menu of the PC port: an overlay drawn over the paused game (Esc / F1, or the
+ * gamepad's Guide button). Changes apply right away and are saved to mzm.ini.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "pc_platform.h"
+
+/* ---------------------------------------------------------------- Font */
+
+#define GLYPH_W 5
+#define GLYPH_H 7
+#define CHAR_ADVANCE 6
+
+struct PcGlyph {
+    char c;
+    const char* rows[GLYPH_H];
+};
+
+static const struct PcGlyph sGlyphs[] = {
+    { 'A', { "01110", "10001", "10001", "11111", "10001", "10001", "10001" } },
+    { 'B', { "11110", "10001", "10001", "11110", "10001", "10001", "11110" } },
+    { 'C', { "01110", "10001", "10000", "10000", "10000", "10001", "01110" } },
+    { 'D', { "11110", "10001", "10001", "10001", "10001", "10001", "11110" } },
+    { 'E', { "11111", "10000", "10000", "11110", "10000", "10000", "11111" } },
+    { 'F', { "11111", "10000", "10000", "11110", "10000", "10000", "10000" } },
+    { 'G', { "01110", "10001", "10000", "10111", "10001", "10001", "01111" } },
+    { 'H', { "10001", "10001", "10001", "11111", "10001", "10001", "10001" } },
+    { 'I', { "01110", "00100", "00100", "00100", "00100", "00100", "01110" } },
+    { 'J', { "00111", "00010", "00010", "00010", "00010", "10010", "01100" } },
+    { 'K', { "10001", "10010", "10100", "11000", "10100", "10010", "10001" } },
+    { 'L', { "10000", "10000", "10000", "10000", "10000", "10000", "11111" } },
+    { 'M', { "10001", "11011", "10101", "10101", "10001", "10001", "10001" } },
+    { 'N', { "10001", "10001", "11001", "10101", "10011", "10001", "10001" } },
+    { 'O', { "01110", "10001", "10001", "10001", "10001", "10001", "01110" } },
+    { 'P', { "11110", "10001", "10001", "11110", "10000", "10000", "10000" } },
+    { 'Q', { "01110", "10001", "10001", "10001", "10101", "10010", "01101" } },
+    { 'R', { "11110", "10001", "10001", "11110", "10100", "10010", "10001" } },
+    { 'S', { "01111", "10000", "10000", "01110", "00001", "00001", "11110" } },
+    { 'T', { "11111", "00100", "00100", "00100", "00100", "00100", "00100" } },
+    { 'U', { "10001", "10001", "10001", "10001", "10001", "10001", "01110" } },
+    { 'V', { "10001", "10001", "10001", "10001", "10001", "01010", "00100" } },
+    { 'W', { "10001", "10001", "10001", "10101", "10101", "10101", "01010" } },
+    { 'X', { "10001", "10001", "01010", "00100", "01010", "10001", "10001" } },
+    { 'Y', { "10001", "10001", "01010", "00100", "00100", "00100", "00100" } },
+    { 'Z', { "11111", "00001", "00010", "00100", "01000", "10000", "11111" } },
+    { '0', { "01110", "10001", "10011", "10101", "11001", "10001", "01110" } },
+    { '1', { "00100", "01100", "00100", "00100", "00100", "00100", "01110" } },
+    { '2', { "01110", "10001", "00001", "00010", "00100", "01000", "11111" } },
+    { '3', { "11111", "00010", "00100", "00010", "00001", "10001", "01110" } },
+    { '4', { "00010", "00110", "01010", "10010", "11111", "00010", "00010" } },
+    { '5', { "11111", "10000", "11110", "00001", "00001", "10001", "01110" } },
+    { '6', { "00110", "01000", "10000", "11110", "10001", "10001", "01110" } },
+    { '7', { "11111", "00001", "00010", "00100", "01000", "01000", "01000" } },
+    { '8', { "01110", "10001", "10001", "01110", "10001", "10001", "01110" } },
+    { '9', { "01110", "10001", "10001", "01111", "00001", "00010", "01100" } },
+    { ':', { "00000", "01100", "01100", "00000", "01100", "01100", "00000" } },
+    { '%', { "11000", "11001", "00010", "00100", "01000", "10011", "00011" } },
+    { '.', { "00000", "00000", "00000", "00000", "00000", "01100", "01100" } },
+    { '-', { "00000", "00000", "00000", "11111", "00000", "00000", "00000" } },
+    { '<', { "00010", "00100", "01000", "10000", "01000", "00100", "00010" } },
+    { '>', { "01000", "00100", "00010", "00001", "00010", "00100", "01000" } },
+    { '/', { "00001", "00001", "00010", "00100", "01000", "10000", "10000" } },
+    { '!', { "00100", "00100", "00100", "00100", "00100", "00000", "00100" } },
+    { '?', { "01110", "10001", "00001", "00010", "00100", "00000", "00100" } },
+    { '(', { "00010", "00100", "01000", "01000", "01000", "00100", "00010" } },
+    { ')', { "01000", "00100", "00010", "00010", "00010", "00100", "01000" } },
+};
+
+static const struct PcGlyph* PcFindGlyph(char c)
+{
+    size_t i;
+
+    if (c >= 'a' && c <= 'z')
+        c = (char)(c - 'a' + 'A');
+
+    for (i = 0; i < sizeof(sGlyphs) / sizeof(sGlyphs[0]); i++)
+        if (sGlyphs[i].c == c)
+            return &sGlyphs[i];
+    return NULL;
+}
+
+static void PcDrawText(uint32_t* dst, int x, int y, const char* text, uint32_t color)
+{
+    for (; *text; text++, x += CHAR_ADVANCE)
+    {
+        const struct PcGlyph* glyph = PcFindGlyph(*text);
+        int gx, gy;
+
+        if (glyph == NULL)
+            continue;
+
+        for (gy = 0; gy < GLYPH_H; gy++)
+        {
+            for (gx = 0; gx < GLYPH_W; gx++)
+            {
+                int px = x + gx, py = y + gy;
+
+                if (glyph->rows[gy][gx] != '1')
+                    continue;
+                if (px < 0 || py < 0 || px >= gPcScreenW || py >= GBA_SCREEN_H)
+                    continue;
+                dst[py * gPcScreenW + px] = color;
+                /* Drop shadow */
+                if (px + 1 < gPcScreenW && py + 1 < GBA_SCREEN_H && dst[(py + 1) * gPcScreenW + px + 1] != color)
+                    dst[(py + 1) * gPcScreenW + px + 1] = 0xFF000000;
+            }
+        }
+    }
+}
+
+static int PcTextWidth(const char* text)
+{
+    return (int)strlen(text) * CHAR_ADVANCE - 1;
+}
+
+/* ---------------------------------------------------------------- Menu */
+
+#define COLOR_TEXT     0xFFE8E8E8
+#define COLOR_DIM      0xFF909090
+#define COLOR_SELECTED 0xFF40D0FF  /* ABGR: amber */
+#define COLOR_TITLE    0xFF60E060
+#define COLOR_PANEL    0xFF301808
+#define COLOR_BORDER   0xFFA06030
+
+enum PcMenuItem {
+    ITEM_RESUME,
+    ITEM_SCREEN,
+    ITEM_FILTER,
+    ITEM_COLOR,
+    ITEM_MODE,
+    ITEM_RESOLUTION,
+    ITEM_VOLUME,
+    ITEM_QUIT,
+    ITEM_BACK,
+    ITEM_COUNT
+};
+
+/* Items of each section: the full menu (Esc), and the ones opened from the game's options */
+static const int sItemsAll[] = {
+    ITEM_RESUME, ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_VOLUME, ITEM_QUIT,
+};
+static const int sItemsVideo[] = {
+    ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_BACK,
+};
+static const int sItemsAudio[] = {
+    ITEM_VOLUME, ITEM_BACK,
+};
+
+struct PcMenuSectionInfo {
+    const char* title;
+    const int* items;
+    int count;
+};
+
+static const struct PcMenuSectionInfo sSections[] = {
+    [PC_MENU_SECTION_ALL] = { "OPCIONES", sItemsAll, (int)(sizeof(sItemsAll) / sizeof(sItemsAll[0])) },
+    [PC_MENU_SECTION_VIDEO] = { "VIDEO", sItemsVideo, (int)(sizeof(sItemsVideo) / sizeof(sItemsVideo[0])) },
+    [PC_MENU_SECTION_AUDIO] = { "AUDIO", sItemsAudio, (int)(sizeof(sItemsAudio) / sizeof(sItemsAudio[0])) },
+};
+
+struct PcWideChoice {
+    int margin;
+    const char* name;
+};
+
+static const struct PcWideChoice sWideChoices[] = {
+    { 0, "GBA 3:2" },
+    { 8, "16:10" },
+    { 22, "16:9" },
+    { 66, "21:9" },
+};
+
+#define WIDE_CHOICE_COUNT (int)(sizeof(sWideChoices) / sizeof(sWideChoices[0]))
+
+static const char* const sFilterNames[PC_FILTER_COUNT] = {
+    "NINGUNO", "SUAVE (XBR)", "SCANLINES", "LCD",
+};
+
+static int sOpen;
+/* Index in the section's items */
+static int sSelected;
+static int sConfirmQuit;
+static const struct PcMenuSectionInfo* sSection = &sSections[PC_MENU_SECTION_ALL];
+
+void PcMenuOpenSection(int section)
+{
+    if (section < 0 || section >= (int)(sizeof(sSections) / sizeof(sSections[0])))
+        section = PC_MENU_SECTION_ALL;
+
+    sSection = &sSections[section];
+    sOpen = 1;
+    sSelected = 0;
+    sConfirmQuit = 0;
+}
+
+void PcMenuOpen(void)
+{
+    PcMenuOpenSection(PC_MENU_SECTION_ALL);
+}
+
+int PcMenuIsOpen(void)
+{
+    return sOpen;
+}
+
+static void PcMenuClose(void)
+{
+    sOpen = 0;
+    PcConfigSave();
+}
+
+static int PcWideChoiceIndex(void)
+{
+    int i;
+
+    for (i = 0; i < WIDE_CHOICE_COUNT; i++)
+        if (sWideChoices[i].margin == gPcConfig.wideMargin)
+            return i;
+    return -1;
+}
+
+/* Changes the selected setting by +1 / -1 */
+static void PcMenuChange(int delta)
+{
+    int index;
+
+    switch (sSection->items[sSelected])
+    {
+        case ITEM_SCREEN:
+            index = PcWideChoiceIndex();
+            if (index < 0)
+                index = 2;
+            else
+                index = (index + delta + WIDE_CHOICE_COUNT) % WIDE_CHOICE_COUNT;
+            gPcConfig.wideMargin = sWideChoices[index].margin;
+            PcSetWideMargin(gPcConfig.wideMargin);
+            break;
+
+        case ITEM_FILTER:
+            gPcConfig.filter = (gPcConfig.filter + delta + PC_FILTER_COUNT) % PC_FILTER_COUNT;
+            break;
+
+        case ITEM_COLOR:
+            gPcConfig.colorCorrection = !gPcConfig.colorCorrection;
+            break;
+
+        case ITEM_MODE:
+            gPcConfig.fullscreen = !gPcConfig.fullscreen;
+            break;
+
+        case ITEM_RESOLUTION:
+        {
+            /* Automatic first, then the screen's resolutions */
+            int count = PcHostResolutionCount();
+            int current = 0;
+            int i;
+
+            for (i = 0; i < count; i++)
+            {
+                int w, h;
+
+                PcHostGetResolution(i, &w, &h);
+                if (w == gPcConfig.resolutionW && h == gPcConfig.resolutionH)
+                    current = i + 1;
+            }
+            current = (current + delta + count + 1) % (count + 1);
+            if (current == 0)
+            {
+                gPcConfig.resolutionW = 0;
+                gPcConfig.resolutionH = 0;
+            }
+            else
+            {
+                PcHostGetResolution(current - 1, &gPcConfig.resolutionW, &gPcConfig.resolutionH);
+            }
+            break;
+        }
+
+        case ITEM_VOLUME:
+            gPcConfig.volume += delta * 10;
+            if (gPcConfig.volume < 0)
+                gPcConfig.volume = 0;
+            if (gPcConfig.volume > 100)
+                gPcConfig.volume = 100;
+            break;
+
+        default:
+            return;
+    }
+
+    PcHostApplyConfig();
+}
+
+void PcMenuInput(int input)
+{
+    if (!sOpen)
+        return;
+
+    if (sConfirmQuit)
+    {
+        if (input == PC_MENU_ACCEPT)
+        {
+            PcConfigSave();
+            PcHostRequestQuit();
+            sOpen = 0;
+        }
+        else if (input == PC_MENU_BACK)
+        {
+            sConfirmQuit = 0;
+        }
+        return;
+    }
+
+    switch (input)
+    {
+        case PC_MENU_UP:
+            sSelected = (sSelected + sSection->count - 1) % sSection->count;
+            break;
+
+        case PC_MENU_DOWN:
+            sSelected = (sSelected + 1) % sSection->count;
+            break;
+
+        case PC_MENU_LEFT:
+            PcMenuChange(-1);
+            break;
+
+        case PC_MENU_RIGHT:
+            PcMenuChange(1);
+            break;
+
+        case PC_MENU_ACCEPT:
+            if (sSection->items[sSelected] == ITEM_RESUME || sSection->items[sSelected] == ITEM_BACK)
+                PcMenuClose();
+            else if (sSection->items[sSelected] == ITEM_QUIT)
+                sConfirmQuit = 1;
+            else
+                PcMenuChange(1);
+            break;
+
+        case PC_MENU_BACK:
+            PcMenuClose();
+            break;
+    }
+}
+
+static void PcMenuItemText(int item, char* label, char* value, size_t size)
+{
+    int index;
+
+    value[0] = '\0';
+    switch (item)
+    {
+        case ITEM_RESUME:
+            snprintf(label, size, "CONTINUAR");
+            break;
+
+        case ITEM_SCREEN:
+            snprintf(label, size, "PANTALLA");
+            index = PcWideChoiceIndex();
+            if (index >= 0)
+                snprintf(value, size, "%s", sWideChoices[index].name);
+            else
+                snprintf(value, size, "%d PX", gPcConfig.wideMargin);
+            break;
+
+        case ITEM_FILTER:
+            snprintf(label, size, "FILTRO");
+            snprintf(value, size, "%s", sFilterNames[gPcConfig.filter]);
+            break;
+
+        case ITEM_COLOR:
+            snprintf(label, size, "COLOR GBA");
+            snprintf(value, size, "%s", gPcConfig.colorCorrection ? "SI" : "NO");
+            break;
+
+        case ITEM_MODE:
+            snprintf(label, size, "MODO");
+            snprintf(value, size, "%s", gPcConfig.fullscreen ? "PANTALLA COMPLETA" : "VENTANA");
+            break;
+
+        case ITEM_RESOLUTION:
+            snprintf(label, size, "RESOLUCION");
+            if (gPcConfig.resolutionW == 0)
+                snprintf(value, size, "AUTO");
+            else
+                snprintf(value, size, "%dX%d", gPcConfig.resolutionW, gPcConfig.resolutionH);
+            break;
+
+        case ITEM_VOLUME:
+            snprintf(label, size, "VOLUMEN");
+            snprintf(value, size, "%d%%", gPcConfig.volume);
+            break;
+
+        case ITEM_QUIT:
+            snprintf(label, size, "SALIR DEL JUEGO");
+            break;
+
+        case ITEM_BACK:
+            snprintf(label, size, "VOLVER");
+            break;
+    }
+}
+
+static void PcFillRect(uint32_t* dst, int x, int y, int w, int h, uint32_t color)
+{
+    int i, j;
+
+    for (j = y; j < y + h; j++)
+        for (i = x; i < x + w; i++)
+            if (i >= 0 && j >= 0 && i < gPcScreenW && j < GBA_SCREEN_H)
+                dst[j * gPcScreenW + i] = color;
+}
+
+void PcMenuDraw(uint32_t* dst)
+{
+    const int panelW = 200;
+    const int panelH = 36 + 12 * sSection->count;
+    const int panelX = (gPcScreenW - panelW) / 2;
+    const int panelY = (GBA_SCREEN_H - panelH) / 2;
+    int i, y;
+
+    /* Darken the paused game */
+    for (i = 0; i < gPcScreenW * GBA_SCREEN_H; i++)
+    {
+        uint32_t p = dst[i];
+        dst[i] = 0xFF000000 | ((p >> 2) & 0x3F3F3F);
+    }
+
+    PcFillRect(dst, panelX - 1, panelY - 1, panelW + 2, panelH + 2, COLOR_BORDER);
+    PcFillRect(dst, panelX, panelY, panelW, panelH, COLOR_PANEL);
+
+    PcDrawText(dst, panelX + (panelW - PcTextWidth(sSection->title)) / 2, panelY + 6, sSection->title, COLOR_TITLE);
+
+    if (sConfirmQuit)
+    {
+        const char* question = "SALIR DEL JUEGO?";
+        const char* hint = "ACEPTAR: SALIR   ESC: VOLVER";
+
+        PcDrawText(dst, panelX + (panelW - PcTextWidth(question)) / 2, panelY + panelH / 2 - 12, question, COLOR_TEXT);
+        PcDrawText(dst, panelX + (panelW - PcTextWidth("LO NO GUARDADO SE PIERDE")) / 2, panelY + panelH / 2 + 2,
+            "LO NO GUARDADO SE PIERDE", COLOR_DIM);
+        PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - 14, hint, COLOR_DIM);
+        return;
+    }
+
+    for (i = 0, y = panelY + 22; i < sSection->count; i++, y += 12)
+    {
+        char label[32], value[32];
+        uint32_t color = i == sSelected ? COLOR_SELECTED : COLOR_TEXT;
+
+        PcMenuItemText(sSection->items[i], label, value, sizeof(label));
+
+        if (i == sSelected)
+            PcDrawText(dst, panelX + 6, y, ">", COLOR_SELECTED);
+        PcDrawText(dst, panelX + 14, y, label, color);
+
+        if (value[0] != '\0')
+        {
+            char shown[40];
+
+            if (i == sSelected)
+                snprintf(shown, sizeof(shown), "<%s>", value);
+            else
+                snprintf(shown, sizeof(shown), "%s", value);
+            PcDrawText(dst, panelX + panelW - 8 - PcTextWidth(shown), y, shown, color);
+        }
+    }
+
+    PcDrawText(dst, panelX + (panelW - PcTextWidth("<> CAMBIAR   ESC: VOLVER")) / 2, panelY + panelH - 12,
+        "<> CAMBIAR   ESC: VOLVER", COLOR_DIM);
+}

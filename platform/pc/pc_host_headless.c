@@ -104,12 +104,12 @@ static void PcUpdateScriptedInput(void)
     }
 }
 
-static void PcWriteBmp(const char* path, const uint32_t* frame)
+static void PcWriteBmp(const char* path, const uint32_t* frame, int w, int h)
 {
     FILE* f = fopen(path, "wb");
     uint8_t header[54] = { 0 };
-    uint32_t rowSize = (gPcScreenW * 3 + 3) & ~3u;
-    uint32_t dataSize = rowSize * GBA_SCREEN_H;
+    uint32_t rowSize = (w * 3 + 3) & ~3u;
+    uint32_t dataSize = rowSize * h;
     uint32_t fileSize = 54 + dataSize;
     int x, y;
 
@@ -120,24 +120,24 @@ static void PcWriteBmp(const char* path, const uint32_t* frame)
     memcpy(&header[2], &fileSize, 4);
     header[10] = 54;
     header[14] = 40;
-    *(int32_t*)&header[18] = gPcScreenW;
-    *(int32_t*)&header[22] = GBA_SCREEN_H;
+    *(int32_t*)&header[18] = w;
+    *(int32_t*)&header[22] = h;
     header[26] = 1;
     header[28] = 24;
     memcpy(&header[34], &dataSize, 4);
     fwrite(header, 1, 54, f);
 
-    for (y = GBA_SCREEN_H - 1; y >= 0; y--)
+    for (y = h - 1; y >= 0; y--)
     {
         static const uint8_t pad[3];
 
-        for (x = 0; x < gPcScreenW; x++)
+        for (x = 0; x < w; x++)
         {
-            uint32_t c = frame[y * gPcScreenW + x];
+            uint32_t c = frame[y * w + x];
             uint8_t bgr[3] = { (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF };
             fwrite(bgr, 1, 3, f);
         }
-        fwrite(pad, 1, rowSize - gPcScreenW * 3, f);
+        fwrite(pad, 1, rowSize - w * 3, f);
     }
     fclose(f);
 }
@@ -145,6 +145,89 @@ static void PcWriteBmp(const char* path, const uint32_t* frame)
 const char* PcHostBaseDir(void)
 {
     return "";
+}
+
+void PcHostApplyConfig(void)
+{
+}
+
+void PcHostRequestQuit(void)
+{
+    sMaxFrames = 0;
+}
+
+int PcHostResolutionCount(void)
+{
+    return 3;
+}
+
+void PcHostGetResolution(int index, int* w, int* h)
+{
+    static const int sizes[3][2] = { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } };
+
+    *w = sizes[index][0];
+    *h = sizes[index][1];
+}
+
+/*
+ * Test outputs for the display options, on the frames listed in MZM_SHOTS:
+ *   MZM_SHOT_FILTER=n  also writes the frame through filter n (scaled 4x),
+ *                      with MZM_SHOT_COLOR=1 for the GBA color correction
+ *   MZM_SHOT_MENU=keys also writes the options menu over the frame, after the given menu keys
+ *                      (U, D, L, R, A = accept, B = back)
+ */
+static void PcWriteTestShots(const uint32_t* frame)
+{
+    static uint32_t sBuffer[PC_MAX_SCREEN_W * 4 * GBA_SCREEN_H * 4];
+    char path[96];
+
+    if (getenv("MZM_SHOT_FILTER"))
+    {
+        int filter = atoi(getenv("MZM_SHOT_FILTER"));
+        int scale = filter == PC_FILTER_NONE ? 1 : 4;
+        int color = getenv("MZM_SHOT_COLOR") != NULL && atoi(getenv("MZM_SHOT_COLOR"));
+
+        PcFilterApply(frame, gPcScreenW, GBA_SCREEN_H, scale, filter, color, sBuffer);
+        sprintf(path, "build/shots/frame_%05u_filter.bmp", sFrame);
+        PcWriteBmp(path, sBuffer, gPcScreenW * scale, GBA_SCREEN_H * scale);
+    }
+
+    if (getenv("MZM_SHOT_MENU"))
+    {
+        const char* keys = getenv("MZM_SHOT_MENU");
+        int baseW = gPcScreenW;
+        int x, y;
+
+        PcMenuOpen();
+        for (; *keys; keys++)
+        {
+            switch (*keys)
+            {
+                case 'U': PcMenuInput(PC_MENU_UP); break;
+                case 'D': PcMenuInput(PC_MENU_DOWN); break;
+                case 'L': PcMenuInput(PC_MENU_LEFT); break;
+                case 'R': PcMenuInput(PC_MENU_RIGHT); break;
+                case 'A': PcMenuInput(PC_MENU_ACCEPT); break;
+                case 'B': PcMenuInput(PC_MENU_BACK); break;
+            }
+        }
+
+        /* The width may have changed: center the old frame like the SDL host does */
+        for (y = 0; y < GBA_SCREEN_H; y++)
+        {
+            for (x = 0; x < gPcScreenW; x++)
+            {
+                int srcX = x - (gPcScreenW - baseW) / 2;
+
+                sBuffer[y * gPcScreenW + x] = srcX >= 0 && srcX < baseW ? frame[y * baseW + srcX] : 0xFF000000;
+            }
+        }
+        PcMenuDraw(sBuffer);
+        sprintf(path, "build/shots/frame_%05u_menu.bmp", sFrame);
+        PcWriteBmp(path, sBuffer, gPcScreenW, GBA_SCREEN_H);
+        if (PcMenuIsOpen())
+            PcMenuInput(PC_MENU_BACK);
+    }
 }
 
 int PcHostInit(void)
@@ -172,7 +255,8 @@ uint16_t PcHostPresent(const uint32_t* frame)
     {
         char path[64];
         sprintf(path, "build/shots/frame_%05u.bmp", sFrame);
-        PcWriteBmp(path, frame);
+        PcWriteBmp(path, frame, gPcScreenW, GBA_SCREEN_H);
+        PcWriteTestShots(frame);
     }
 
     if (getenv("MZM_DUMP") && PcFrameInList(getenv("MZM_DUMP"), sFrame))
@@ -202,6 +286,19 @@ uint16_t PcHostPresent(const uint32_t* frame)
                 fclose(f);
             }
         }
+    }
+
+    /* A menu opened by the game (options screen): record it, then close it */
+    if (PcMenuIsOpen())
+    {
+        static uint32_t sMenuShot[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+        char path[64];
+
+        memcpy(sMenuShot, frame, (size_t)gPcScreenW * GBA_SCREEN_H * sizeof(uint32_t));
+        PcMenuDraw(sMenuShot);
+        sprintf(path, "build/shots/frame_%05u_gamemenu.bmp", sFrame);
+        PcWriteBmp(path, sMenuShot, gPcScreenW, GBA_SCREEN_H);
+        PcMenuInput(PC_MENU_BACK);
     }
 
     sFrame++;

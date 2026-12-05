@@ -34,6 +34,7 @@ err.log
 /platform/pc/sdl2/
 /mzm
 SDL2.dll
+mzm.ini
 *.log
 run.txt
 crash.txt

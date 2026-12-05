@@ -338,6 +338,11 @@ MAKE_ENUM(u8, OptionId) {
     OPTION_FUSION_GALLERY,
     OPTION_FUSION_LINK,
     OPTION_NES_METROID,
+#ifdef PLATFORM_PC
+    // PC port settings, they open the PC options overlay
+    OPTION_PC_VIDEO,
+    OPTION_PC_AUDIO,
+#endif // PLATFORM_PC
 
     OPTION_COUNT
 };

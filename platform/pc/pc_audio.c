@@ -355,8 +355,8 @@ void PcAudioFrame(void)
         if (!masterOn)
             left = right = 0;
 
-        left *= OUTPUT_GAIN;
-        right *= OUTPUT_GAIN;
+        left = left * OUTPUT_GAIN * gPcConfig.volume / 100;
+        right = right * OUTPUT_GAIN * gPcConfig.volume / 100;
         if (left > 32767) left = 32767;
         if (left < -32768) left = -32768;
         if (right > 32767) right = 32767;

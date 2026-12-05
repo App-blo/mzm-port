@@ -49,11 +49,10 @@ void agbmain(void);
 static uint32_t sFrameBuffer[PC_MAX_SCREEN_W * GBA_SCREEN_H];
 
 /*
- * Widescreen. The margin is set with MZM_WIDE (pixels per side, 0 = off). The default, 22,
- * gives 284x160: about 16:9. Only gameplay is widened; the game reads gPcWideMargin
- * (include/pc_widescreen.h) to widen its camera, tilemap streaming and sprite culling.
+ * Widescreen. The margin (pixels per side, 0 = off) comes from mzm.ini / the options menu, or
+ * MZM_WIDE. The default, 22, gives 284x160: about 16:9. Only gameplay is widened; the game reads
+ * gPcWideMargin (include/pc_widescreen.h) to widen its camera, tilemap streaming and sprite culling.
  */
-#define PC_DEFAULT_WIDE_MARGIN 22
 
 int gPcScreenW = GBA_SCREEN_W;
 int32_t gPcWideMargin;
@@ -70,18 +69,36 @@ int32_t gPcHudOamCount;
 extern uint16_t gBg1XPosition;
 /* pc_game_hooks.c */
 int PcGameWantsWideView(void);
+void PcGameRefreshTilemaps(void);
+
+static int PcClampWideMargin(int margin)
+{
+    if (margin < 0)
+        return 0;
+    if (margin > (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2)
+        return (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2;
+    return margin;
+}
 
 static void PcWideInit(void)
 {
     const char* env = getenv("MZM_WIDE");
 
-    gPcWideMargin = env != NULL ? atoi(env) : PC_DEFAULT_WIDE_MARGIN;
-    if (gPcWideMargin < 0)
-        gPcWideMargin = 0;
-    if (gPcWideMargin > (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2)
-        gPcWideMargin = (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2;
-
+    gPcWideMargin = PcClampWideMargin(env != NULL ? atoi(env) : gPcConfig.wideMargin);
     gPcScreenW = GBA_SCREEN_W + 2 * gPcWideMargin;
+}
+
+/* Changes the widescreen margin while the game runs (options menu) */
+void PcSetWideMargin(int margin)
+{
+    margin = PcClampWideMargin(margin);
+    if (margin == gPcWideMargin)
+        return;
+
+    gPcWideMargin = margin;
+    gPcScreenW = GBA_SCREEN_W + 2 * gPcWideMargin;
+    /* The tilemaps only hold the columns the old width needed */
+    PcGameRefreshTilemaps();
 }
 
 /* Decides whether the margins are drawn this frame and converts the camera limits to pixels */
@@ -197,6 +214,10 @@ int main(int argc, char** argv)
     signal(SIGBUS, PcCrashHandler);
 #endif
 
+#ifndef PC_NO_SDL
+    /* The headless runner keeps the defaults, so tests do not depend on a local mzm.ini */
+    PcConfigLoad(PcHostBaseDir());
+#endif
     PcWideInit();
     if (!PcHostInit())
         return 1;

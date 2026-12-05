@@ -110,6 +110,74 @@ void PcSaveInit(const char* exeDir);
 void PcSaveFrame(void);
 void PcSaveFlush(void);
 
+/* ---- Settings (pc_config.c), saved in mzm.ini next to the game ---- */
+enum PcFilter {
+    PC_FILTER_NONE,       /* sharp pixels */
+    PC_FILTER_SMOOTH,     /* edge smoothing, xBR style */
+    PC_FILTER_SCANLINES,  /* dark line under every pixel row, CRT style */
+    PC_FILTER_LCD,        /* dark grid between pixels, GBA screen style */
+    PC_FILTER_COUNT
+};
+
+struct PcConfig {
+    int wideMargin;       /* widescreen pixels per side, 0 = off */
+    int filter;           /* enum PcFilter */
+    int colorCorrection;  /* reproduce the colors of the GBA's LCD */
+    int fullscreen;       /* 0 = window, 1 = fullscreen */
+    int resolutionW;      /* window / fullscreen resolution, 0 = automatic */
+    int resolutionH;
+    int volume;           /* 0 to 100 */
+};
+
+extern struct PcConfig gPcConfig;
+/* Reads <dir>mzm.ini; the defaults stay for anything missing */
+void PcConfigLoad(const char* dir);
+void PcConfigSave(void);
+
+/* ---- Filters (pc_filter.c) ---- */
+/*
+ * Converts a frame for display: optional GBA color correction, then for the smoothing, scanline
+ * and LCD filters an upscale by `scale`. dst holds srcW*scale x srcH*scale (srcW x srcH for
+ * PC_FILTER_NONE).
+ */
+void PcFilterApply(const uint32_t* src, int srcW, int srcH, int scale, int filter, int colorCorrection,
+    uint32_t* dst);
+
+/* ---- Options menu (pc_menu.c) ---- */
+enum PcMenuInput {
+    PC_MENU_UP,
+    PC_MENU_DOWN,
+    PC_MENU_LEFT,
+    PC_MENU_RIGHT,
+    PC_MENU_ACCEPT,
+    PC_MENU_BACK
+};
+
+enum PcMenuSection {
+    PC_MENU_SECTION_ALL,    /* Esc / F1: everything */
+    PC_MENU_SECTION_VIDEO,  /* from the game's options screen */
+    PC_MENU_SECTION_AUDIO,
+};
+
+void PcMenuOpen(void);
+/* Opens the menu on one section; the host runs it at the end of the frame */
+void PcMenuOpenSection(int section);
+int PcMenuIsOpen(void);
+/* Applies one input; settings changes are applied right away through the callbacks below */
+void PcMenuInput(int input);
+/* Draws the menu over a darkened frame, dst is gPcScreenW x GBA_SCREEN_H */
+void PcMenuDraw(uint32_t* dst);
+
+/* Implemented by the host: apply changed settings, quit */
+void PcHostApplyConfig(void);
+void PcHostRequestQuit(void);
+/* Resolutions the screen supports, smallest first */
+int PcHostResolutionCount(void);
+void PcHostGetResolution(int index, int* w, int* h);
+
+/* ---- Widescreen at runtime (pc_main.c) ---- */
+void PcSetWideMargin(int margin);
+
 /* ---- Host backend (pc_host_sdl.c / pc_host_headless.c) ---- */
 int PcHostInit(void);
 /* Folder of the executable with a trailing separator, or "" */

@@ -53,6 +53,10 @@ static void OptionsTimeAttackLoadRecord(u8 id);
 static void unk_7b854(void);
 static void OptionsTimeAttackLoadPassword(u8 part);
 static u8 OptionsMetroidFusionLinkHandler(void);
+#ifdef PLATFORM_PC
+static u8 OptionsPcSettingsHandler(void);
+static void OptionsPcSetupLabels(void);
+#endif // PLATFORM_PC
 static u32 FileSelectUpdateFading(void);
 static void FileSelectInitFading(u8 fadingOut);
 static void FileSelectApplyFading(void);
@@ -2558,6 +2562,11 @@ static void OptionsSetupTiletable(void)
     pOptions = FILE_SELECT_DATA.optionsUnlocked;
     // Allow stereo select by default
     *pOptions++ = OPTION_STEREO_SELECT;
+#ifdef PLATFORM_PC
+    // PC port settings, always available
+    *pOptions++ = OPTION_PC_VIDEO;
+    *pOptions++ = OPTION_PC_AUDIO;
+#endif // PLATFORM_PC
 
     for (i = OPTION_SOUND_TEST; i <= ARRAY_SIZE(FILE_SELECT_DATA.optionsUnlocked); i++)
     {
@@ -2621,11 +2630,18 @@ static void OptionsSetupTiletable(void)
             case OPTION_FUSION_LINK:
                 if (*pOptions == OPTION_FUSION_GALLERY)
                     pOptions++; // Has the fusion gallery unlocked, don't enable link
+#ifndef PLATFORM_PC
+                // PC: there is no link cable, the option is left out
                 else
                     *pOptions++ = i; // Doesn't have the fusion gallery unlocked, enable link
+#endif // !PLATFORM_PC
                 break;
 
             case OPTION_NES_METROID:
+#ifdef PLATFORM_PC
+                // PC: the NES emulator is ARM code, it can't run here
+                break;
+#endif // PLATFORM_PC
                 // Check has either any image beat the game in any difficulty
                 if (gFileScreenOptionsUnlocked.galleryImages)
                     *pOptions++ = i;
@@ -2648,7 +2664,189 @@ static void OptionsSetupTiletable(void)
                 (void*)sEwramPointer + 0x5200 + i * 0x80, 0x80, 16);
         }
     }
+
+#ifdef PLATFORM_PC
+    OptionsPcSetupLabels();
+#endif // PLATFORM_PC
 }
+
+#ifdef PLATFORM_PC
+// PC port settings (platform/pc/pc_menu.c)
+void PcMenuOpenSection(s32 section);
+
+#define PC_MENU_SECTION_VIDEO 1
+#define PC_MENU_SECTION_AUDIO 2
+
+/**
+ * Glyphs for the labels of the PC options, in the style of the options font: 7 rows of fill
+ * (color 4) in a dark box (color 1), boxes of neighbouring letters sharing their edge
+ */
+struct OptionsPcGlyph {
+    char c;
+    u8 width;
+    const char* rows[7];
+};
+
+static const struct OptionsPcGlyph sOptionsPcGlyphs[] = {
+    { 'A', 5, { "..4..", ".4.4.", "4...4", "4...4", "44444", "4...4", "4...4" } },
+    { 'D', 5, { "4444.", "4...4", "4...4", "4...4", "4...4", "4...4", "4444." } },
+    { 'E', 4, { "4444", "4...", "4...", "4444", "4...", "4...", "4444" } },
+    { 'I', 3, { "444", ".4.", ".4.", ".4.", ".4.", ".4.", "444" } },
+    { 'O', 5, { "44444", "4...4", "4...4", "4...4", "4...4", "4...4", "44444" } },
+    { 'U', 5, { "4...4", "4...4", "4...4", "4...4", "4...4", "4...4", "44444" } },
+    { 'V', 5, { "4...4", "4...4", "4...4", "4...4", "4...4", ".4.4.", "..4.." } },
+};
+
+// Width of the free area of the options text graphics each label is drawn in, in tiles
+#define OPTIONS_PC_LABEL_TILES 10
+
+/**
+ * @brief Sets a pixel of a 16 pixels tall label strip in the options text graphics
+ *
+ * @param firstTile First tile of the strip (the tile below is 32 tiles further)
+ * @param x X position
+ * @param y Y position
+ * @param color Color index
+ */
+static void OptionsPcSetPixel(u16 firstTile, s32 x, s32 y, u8 color)
+{
+    u8* pTile;
+    u8* pByte;
+
+    if (x < 0 || x >= OPTIONS_PC_LABEL_TILES * 8 || y < 0 || y >= 16)
+        return;
+
+    pTile = (u8*)VRAM_BASE + (firstTile + x / 8 + (y / 8) * 32) * 32;
+    pByte = &pTile[(y % 8) * 4 + (x % 8) / 2];
+    if (x & 1)
+        *pByte = (*pByte & 0x0F) | (color << 4);
+    else
+        *pByte = (*pByte & 0xF0) | color;
+}
+
+/**
+ * @brief Draws the label of a PC option and points its row of the options tile table at it
+ *
+ * @param text Label (uppercase, letters of sOptionsPcGlyphs)
+ * @param firstTile First tile of a free 16 pixels tall area of the options text graphics
+ * @param row Row of the option in the list
+ */
+static void OptionsPcDrawLabel(const char* text, u16 firstTile, u8 row)
+{
+    u16* pTilemap;
+    s32 x, gx, gy;
+    u32 i;
+
+    for (gy = 0; gy < 16; gy++)
+    {
+        for (gx = 0; gx < OPTIONS_PC_LABEL_TILES * 8; gx++)
+            OptionsPcSetPixel(firstTile, gx, gy, 0);
+    }
+
+    for (x = 0; *text != '\0'; text++)
+    {
+        const struct OptionsPcGlyph* pGlyph = NULL;
+
+        for (i = 0; i < ARRAY_SIZE(sOptionsPcGlyphs); i++)
+        {
+            if (sOptionsPcGlyphs[i].c == *text)
+                pGlyph = &sOptionsPcGlyphs[i];
+        }
+        if (pGlyph == NULL)
+            continue;
+
+        // Dark outline, like the game's labels: one pixel around the letter, with the inside of
+        // each row (between its leftmost and rightmost filled pixels) dark too
+        for (gy = 0; gy < 7; gy++)
+        {
+            s32 left = -1;
+            s32 right = -1;
+            s32 dx, dy;
+
+            for (gx = 0; gx < pGlyph->width; gx++)
+            {
+                if (pGlyph->rows[gy][gx] == '4')
+                {
+                    if (left < 0)
+                        left = gx;
+                    right = gx;
+                }
+            }
+            if (left < 0)
+                continue;
+
+            for (gx = left; gx <= right; gx++)
+            {
+                for (dy = -1; dy <= 1; dy++)
+                {
+                    for (dx = -1; dx <= 1; dx++)
+                        OptionsPcSetPixel(firstTile, x + 1 + gx + dx, 5 + gy + dy, 1);
+                }
+            }
+        }
+
+        for (gy = 0; gy < 7; gy++)
+        {
+            for (gx = 0; gx < pGlyph->width; gx++)
+            {
+                if (pGlyph->rows[gy][gx] == '4')
+                    OptionsPcSetPixel(firstTile, x + 1 + gx, 5 + gy, 4);
+            }
+        }
+
+        x += pGlyph->width + 1;
+    }
+
+    // Tile table row of the option: label from column 4, palette 15, like the others
+    pTilemap = (u16*)((void*)sEwramPointer + 0x5200 + row * 0x80);
+    for (i = 0; i < 64; i++)
+        pTilemap[i] = 0;
+    for (i = 0; i < (u32)(x + 8) / 8 && i < OPTIONS_PC_LABEL_TILES; i++)
+    {
+        pTilemap[4 + i] = 0xF000 | (firstTile + i);
+        pTilemap[32 + 4 + i] = 0xF000 | (firstTile + 32 + i);
+    }
+}
+
+/**
+ * @brief Draws the labels of the PC options in unused parts of the options text graphics
+ *
+ */
+static void OptionsPcSetupLabels(void)
+{
+    u8 i;
+
+    for (i = 0; i < ARRAY_SIZE(FILE_SELECT_DATA.optionsUnlocked) && FILE_SELECT_DATA.optionsUnlocked[i] != OPTION_NONE; i++)
+    {
+        // The free space right of "GALLERY", and the "METROID FUSION LINK" label, unused on PC
+        if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_VIDEO)
+            OptionsPcDrawLabel("VIDEO", 0xB0, i);
+        else if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_AUDIO)
+            OptionsPcDrawLabel("AUDIO", 0xA6, i);
+    }
+}
+
+/**
+ * @brief Handler of the PC options: opens the matching section of the PC options overlay,
+ * which runs (with the game paused) before the next frame
+ *
+ * @return u8 bool, ended
+ */
+static u8 OptionsPcSettingsHandler(void)
+{
+    if (FILE_SELECT_DATA.subMenuStage == 0)
+    {
+        SoundPlay(SOUND_OPEN_SUB_MENU);
+        PcMenuOpenSection(FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected] == OPTION_PC_VIDEO ?
+            PC_MENU_SECTION_VIDEO : PC_MENU_SECTION_AUDIO);
+        FILE_SELECT_DATA.subMenuStage++;
+        return FALSE;
+    }
+
+    SoundPlay(SOUND_CLOSE_SUB_MENU);
+    return TRUE;
+}
+#endif // PLATFORM_PC
 
 /**
  * @brief 7a1a4 | 118 | Copies the time attack best times to RAM
@@ -3023,7 +3221,17 @@ static struct OptionsSubMenuInfo sOptionsSubMenuInfo[OPTION_COUNT + 1] = {
         .pFunction = OptionsNesMetroidHandler,
         .gameMode = 0
     },
-    [8] = {
+#ifdef PLATFORM_PC
+    [OPTION_PC_VIDEO] = {
+        .pFunction = OptionsPcSettingsHandler,
+        .gameMode = 0
+    },
+    [OPTION_PC_AUDIO] = {
+        .pFunction = OptionsPcSettingsHandler,
+        .gameMode = 0
+    },
+#endif // PLATFORM_PC
+    [OPTION_COUNT] = {
         .pFunction = OptionsSubMenu_Empty,
         .gameMode = 0
     }

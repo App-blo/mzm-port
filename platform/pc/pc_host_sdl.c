@@ -1,27 +1,58 @@
 /*
- * SDL2 host: window, keyboard / gamepad input and 60 fps pacing.
+ * SDL2 host: window, keyboard / gamepad input, 60 fps pacing, display filters and the options
+ * menu loop.
  *
  * Keyboard:   arrows = d-pad, X = A, Z = B, Enter = Start, Backspace = Select, A = L, S = R
- *             F11 / Alt+Enter = fullscreen, Tab (hold) = fast forward, Esc = quit
- * Gamepad:    standard SDL mapping (south = A, east = B... see PcPadKeys)
+ *             Esc / F1 = options menu, F11 / Alt+Enter = fullscreen, Tab (hold) = fast forward
+ * Gamepad:    standard SDL mapping (south = A, east = B... see PcPadKeys),
+ *             Guide or left stick click = options menu
  */
 #ifndef PC_NO_SDL
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <SDL.h>
 #include "pc_platform.h"
 
-#define WINDOW_SCALE 4
 /* GBA refresh rate: 16.78 MHz / 280896 cycles per frame */
 #define GBA_FPS 59.7275
 
 static SDL_Window* sWindow;
 static SDL_Renderer* sRenderer;
-static SDL_Texture* sTexture;
 static SDL_GameController* sController;
 static int sQuit;
-static int sFullscreen;
 static uint64_t sNextFrameTime;
 static SDL_AudioDeviceID sAudioDevice;
+
+/* Texture, recreated when its size or scaling changes */
+static SDL_Texture* sTexture;
+static int sTexW, sTexH, sTexLinear;
+/* Width the renderer's logical size was set for */
+static int sLogicalW;
+
+/* Window state applied so far */
+static int sFullscreen;
+static int sAppliedResW, sAppliedResH;
+static int sAppliedScreenW;
+
+/* Resolutions of the screen, smallest first */
+#define MAX_RESOLUTIONS 64
+static int sResolutions[MAX_RESOLUTIONS][2];
+static int sResolutionCount;
+
+/* Filtered frame (color corrected and / or upscaled) */
+static uint32_t* sFilterBuffer;
+static size_t sFilterBufferSize;
+
+/* Menu: the frame the game was paused on, and the frame shown */
+static uint32_t sMenuBase[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+static int sMenuBaseW;
+static uint32_t sMenuFrame[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+static int sOpenMenuRequested;
+/* GBA keys still held from the menu, hidden from the game until released */
+static uint16_t sSuppressedKeys;
+/* Left stick direction last frame in the menu, for edge detection */
+static int sMenuStickX, sMenuStickY;
 
 #define AUDIO_RATE 48000
 /* Queued audio above this many bytes (~6 frames) is dropped, so latency stays low */
@@ -81,12 +112,6 @@ static void PcOpenController(void)
     }
 }
 
-static void PcToggleFullscreen(void)
-{
-    sFullscreen = !sFullscreen;
-    SDL_SetWindowFullscreen(sWindow, sFullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-}
-
 const char* PcHostBaseDir(void)
 {
     static char* sBasePath;
@@ -94,6 +119,136 @@ const char* PcHostBaseDir(void)
     if (sBasePath == NULL)
         sBasePath = SDL_GetBasePath();
     return sBasePath != NULL ? sBasePath : "";
+}
+
+static void PcListResolutions(void)
+{
+    int count = SDL_GetNumDisplayModes(0);
+    int i, j;
+
+    sResolutionCount = 0;
+    for (i = 0; i < count; i++)
+    {
+        SDL_DisplayMode mode;
+        int known = 0;
+
+        if (SDL_GetDisplayMode(0, i, &mode) != 0 || mode.w < 640 || mode.h < 360)
+            continue;
+        for (j = 0; j < sResolutionCount; j++)
+            if (sResolutions[j][0] == mode.w && sResolutions[j][1] == mode.h)
+                known = 1;
+        if (known || sResolutionCount == MAX_RESOLUTIONS)
+            continue;
+
+        /* Keep the list sorted, smallest first */
+        for (j = sResolutionCount; j > 0 &&
+            (sResolutions[j - 1][0] > mode.w || (sResolutions[j - 1][0] == mode.w && sResolutions[j - 1][1] > mode.h)); j--)
+        {
+            sResolutions[j][0] = sResolutions[j - 1][0];
+            sResolutions[j][1] = sResolutions[j - 1][1];
+        }
+        sResolutions[j][0] = mode.w;
+        sResolutions[j][1] = mode.h;
+        sResolutionCount++;
+    }
+}
+
+int PcHostResolutionCount(void)
+{
+    return sResolutionCount;
+}
+
+void PcHostGetResolution(int index, int* w, int* h)
+{
+    *w = sResolutions[index][0];
+    *h = sResolutions[index][1];
+}
+
+/* Automatic window size: the largest whole multiple of the game's size that fits the desktop */
+static void PcAutoWindowSize(int* w, int* h)
+{
+    SDL_Rect usable;
+    int scale = 1;
+
+    if (SDL_GetDisplayUsableBounds(0, &usable) != 0)
+    {
+        usable.w = 1280;
+        usable.h = 720;
+    }
+    while (gPcScreenW * (scale + 1) <= usable.w * 9 / 10 && GBA_SCREEN_H * (scale + 1) <= usable.h * 9 / 10)
+        scale++;
+    *w = gPcScreenW * scale;
+    *h = GBA_SCREEN_H * scale;
+}
+
+/* Brings the window in line with gPcConfig and the current output width */
+void PcHostApplyConfig(void)
+{
+    const int resW = gPcConfig.resolutionW;
+    const int resH = gPcConfig.resolutionH;
+    int modeChanged = gPcConfig.fullscreen != sFullscreen;
+    int resChanged = resW != sAppliedResW || resH != sAppliedResH;
+
+    if (sWindow == NULL)
+        return;
+
+    if (gPcConfig.fullscreen)
+    {
+        if (!modeChanged && !resChanged)
+            return;
+
+        if (resW == 0)
+        {
+            /* Automatic: borderless at the desktop resolution */
+            SDL_SetWindowFullscreen(sWindow, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        }
+        else
+        {
+            SDL_DisplayMode want, mode;
+
+            SDL_zero(want);
+            want.w = resW;
+            want.h = resH;
+            if (SDL_GetClosestDisplayMode(0, &want, &mode) == NULL)
+                SDL_GetDesktopDisplayMode(0, &mode);
+            /* Switching modes only takes effect when entering fullscreen */
+            SDL_SetWindowFullscreen(sWindow, 0);
+            SDL_SetWindowDisplayMode(sWindow, &mode);
+            SDL_SetWindowFullscreen(sWindow, SDL_WINDOW_FULLSCREEN);
+        }
+    }
+    else
+    {
+        int w = resW, h = resH;
+
+        /* An automatic window follows the screen width (widescreen setting) */
+        if (!modeChanged && !resChanged && (resW != 0 || gPcScreenW == sAppliedScreenW))
+            return;
+
+        if (modeChanged)
+            SDL_SetWindowFullscreen(sWindow, 0);
+        if (w == 0)
+            PcAutoWindowSize(&w, &h);
+        SDL_SetWindowSize(sWindow, w, h);
+        SDL_SetWindowPosition(sWindow, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+
+    sFullscreen = gPcConfig.fullscreen;
+    sAppliedResW = resW;
+    sAppliedResH = resH;
+    sAppliedScreenW = gPcScreenW;
+}
+
+void PcHostRequestQuit(void)
+{
+    sQuit = 1;
+}
+
+static void PcToggleFullscreen(void)
+{
+    gPcConfig.fullscreen = !gPcConfig.fullscreen;
+    PcHostApplyConfig();
+    PcConfigSave();
 }
 
 int PcHostInit(void)
@@ -104,17 +259,20 @@ int PcHostInit(void)
         return 0;
     }
 
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    PcListResolutions();
 
+    /* Created as a window, PcHostApplyConfig then sets the configured mode */
     sWindow = SDL_CreateWindow("Metroid Zero Mission PC",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        gPcScreenW * WINDOW_SCALE, GBA_SCREEN_H * WINDOW_SCALE,
-        SDL_WINDOW_RESIZABLE);
+        gPcScreenW * 4, GBA_SCREEN_H * 4, SDL_WINDOW_RESIZABLE);
     if (sWindow == NULL)
     {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return 0;
     }
+    sFullscreen = 0;
+    sAppliedResW = -1;
+    PcHostApplyConfig();
 
     sRenderer = SDL_CreateRenderer(sWindow, -1, SDL_RENDERER_ACCELERATED);
     if (sRenderer == NULL)
@@ -125,22 +283,103 @@ int PcHostInit(void)
         return 0;
     }
 
-    /* Keep the 3:2 aspect ratio with black bars, integer-ish scaling */
-    SDL_RenderSetLogicalSize(sRenderer, gPcScreenW, GBA_SCREEN_H);
-
-    sTexture = SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888,
-        SDL_TEXTUREACCESS_STREAMING, gPcScreenW, GBA_SCREEN_H);
-    if (sTexture == NULL)
-    {
-        fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
-        return 0;
-    }
-
     PcOpenController();
     PcOpenAudio();
     sNextFrameTime = SDL_GetPerformanceCounter();
     return 1;
 }
+
+/* ---------------------------------------------------------------- Drawing */
+
+static int PcEnsureTexture(int w, int h, int linear)
+{
+    if (sTexture != NULL && w == sTexW && h == sTexH && linear == sTexLinear)
+        return 1;
+
+    if (sTexture != NULL)
+        SDL_DestroyTexture(sTexture);
+
+    /* The scale quality hint is read when a texture is created */
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, linear ? "1" : "0");
+    sTexture = SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (sTexture == NULL)
+    {
+        fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
+        return 0;
+    }
+    sTexW = w;
+    sTexH = h;
+    sTexLinear = linear;
+    return 1;
+}
+
+/* Upscale factor for the filters: about one block of output pixels per source pixel */
+static int PcPatternScale(int w)
+{
+    int outW, outH;
+    double fit;
+    int scale;
+
+    if (SDL_GetRendererOutputSize(sRenderer, &outW, &outH) != 0)
+        return 4;
+
+    fit = (double)outH / GBA_SCREEN_H;
+    if ((double)outW / w < fit)
+        fit = (double)outW / w;
+    scale = (int)(fit + 0.5);
+    if (scale < 2)
+        scale = 2;
+    if (scale > 8)
+        scale = 8;
+    return scale;
+}
+
+static void PcDrawFrame(const uint32_t* frame)
+{
+    const int w = gPcScreenW;
+    const int filter = gPcConfig.filter;
+    const uint32_t* pixels = frame;
+    int scale = 1;
+
+    if (sLogicalW != w)
+    {
+        /* Keep the aspect ratio with black bars */
+        SDL_RenderSetLogicalSize(sRenderer, w, GBA_SCREEN_H);
+        sLogicalW = w;
+    }
+
+    if (filter != PC_FILTER_NONE)
+        scale = PcPatternScale(w);
+
+    if (scale > 1 || gPcConfig.colorCorrection)
+    {
+        size_t needed = (size_t)w * scale * GBA_SCREEN_H * scale;
+
+        if (needed > sFilterBufferSize)
+        {
+            uint32_t* buffer = realloc(sFilterBuffer, needed * sizeof(uint32_t));
+
+            if (buffer == NULL)
+                return;
+            sFilterBuffer = buffer;
+            sFilterBufferSize = needed;
+        }
+        PcFilterApply(frame, w, GBA_SCREEN_H, scale, filter, gPcConfig.colorCorrection, sFilterBuffer);
+        pixels = sFilterBuffer;
+    }
+
+    /* Filtered frames are already upscaled: bilinear only evens out the last fraction */
+    if (!PcEnsureTexture(w * scale, GBA_SCREEN_H * scale, filter != PC_FILTER_NONE))
+        return;
+
+    SDL_UpdateTexture(sTexture, NULL, pixels, w * scale * (int)sizeof(uint32_t));
+    SDL_SetRenderDrawColor(sRenderer, 0, 0, 0, 255);
+    SDL_RenderClear(sRenderer);
+    SDL_RenderCopy(sRenderer, sTexture, NULL, NULL);
+    SDL_RenderPresent(sRenderer);
+}
+
+/* ---------------------------------------------------------------- Input */
 
 static uint16_t PcKeyboardKeys(void)
 {
@@ -196,6 +435,69 @@ static uint16_t PcPadKeys(void)
     return keys;
 }
 
+static void PcMenuKey(SDL_Keycode key)
+{
+    switch (key)
+    {
+        case SDLK_UP: PcMenuInput(PC_MENU_UP); break;
+        case SDLK_DOWN: PcMenuInput(PC_MENU_DOWN); break;
+        case SDLK_LEFT: PcMenuInput(PC_MENU_LEFT); break;
+        case SDLK_RIGHT: PcMenuInput(PC_MENU_RIGHT); break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+        case SDLK_SPACE:
+        case SDLK_x:
+            PcMenuInput(PC_MENU_ACCEPT);
+            break;
+        case SDLK_ESCAPE:
+        case SDLK_F1:
+        case SDLK_BACKSPACE:
+        case SDLK_z:
+            PcMenuInput(PC_MENU_BACK);
+            break;
+    }
+}
+
+static void PcMenuButton(Uint8 button)
+{
+    switch (button)
+    {
+        case SDL_CONTROLLER_BUTTON_DPAD_UP: PcMenuInput(PC_MENU_UP); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: PcMenuInput(PC_MENU_DOWN); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: PcMenuInput(PC_MENU_LEFT); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: PcMenuInput(PC_MENU_RIGHT); break;
+        case SDL_CONTROLLER_BUTTON_A: PcMenuInput(PC_MENU_ACCEPT); break;
+        case SDL_CONTROLLER_BUTTON_B:
+        case SDL_CONTROLLER_BUTTON_START:
+        case SDL_CONTROLLER_BUTTON_GUIDE:
+        case SDL_CONTROLLER_BUTTON_LEFTSTICK:
+            PcMenuInput(PC_MENU_BACK);
+            break;
+    }
+}
+
+/* The left stick moves through the menu once per push */
+static void PcMenuStick(void)
+{
+    const Sint16 threshold = 20000;
+    int x = 0, y = 0;
+
+    if (sController == NULL)
+        return;
+
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTX) < -threshold) x = -1;
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTX) > threshold) x = 1;
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTY) < -threshold) y = -1;
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTY) > threshold) y = 1;
+
+    if (x != sMenuStickX && x != 0)
+        PcMenuInput(x < 0 ? PC_MENU_LEFT : PC_MENU_RIGHT);
+    if (y != sMenuStickY && y != 0)
+        PcMenuInput(y < 0 ? PC_MENU_UP : PC_MENU_DOWN);
+    sMenuStickX = x;
+    sMenuStickY = y;
+}
+
 static void PcPollEvents(void)
 {
     SDL_Event event;
@@ -209,14 +511,29 @@ static void PcPollEvents(void)
                 break;
 
             case SDL_KEYDOWN:
-                if (event.key.repeat)
-                    break;
-                if (event.key.keysym.sym == SDLK_ESCAPE)
-                    sQuit = 1;
-                else if (event.key.keysym.sym == SDLK_F11)
-                    PcToggleFullscreen();
-                else if (event.key.keysym.sym == SDLK_RETURN && (event.key.keysym.mod & KMOD_ALT))
-                    PcToggleFullscreen();
+                if (event.key.keysym.sym == SDLK_F11 ||
+                    (event.key.keysym.sym == SDLK_RETURN && (event.key.keysym.mod & KMOD_ALT)))
+                {
+                    if (!event.key.repeat)
+                        PcToggleFullscreen();
+                }
+                else if (PcMenuIsOpen())
+                {
+                    PcMenuKey(event.key.keysym.sym);
+                }
+                else if (!event.key.repeat &&
+                    (event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_F1))
+                {
+                    sOpenMenuRequested = 1;
+                }
+                break;
+
+            case SDL_CONTROLLERBUTTONDOWN:
+                if (PcMenuIsOpen())
+                    PcMenuButton(event.cbutton.button);
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE ||
+                    event.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK)
+                    sOpenMenuRequested = 1;
                 break;
 
             case SDL_CONTROLLERDEVICEADDED:
@@ -236,7 +553,7 @@ static void PcPollEvents(void)
     }
 }
 
-static void PcWaitForNextFrame(void)
+static void PcWaitForNextFrame(int allowFastForward)
 {
     const uint64_t frequency = SDL_GetPerformanceFrequency();
     const uint64_t frameTicks = (uint64_t)(frequency / GBA_FPS);
@@ -244,7 +561,7 @@ static void PcWaitForNextFrame(void)
     uint64_t now;
 
     /* Fast forward while Tab is held */
-    if (state[SDL_SCANCODE_TAB])
+    if (allowFastForward && state[SDL_SCANCODE_TAB])
     {
         sNextFrameTime = SDL_GetPerformanceCounter();
         return;
@@ -271,18 +588,75 @@ static void PcWaitForNextFrame(void)
     }
 }
 
+/* ---------------------------------------------------------------- Menu loop */
+
+/* The paused frame, centered (or cropped) if the screen width changed meanwhile */
+static void PcComposeMenuFrame(void)
+{
+    const int w = gPcScreenW;
+    const int offset = (w - sMenuBaseW) / 2;
+    int x, y;
+
+    for (y = 0; y < GBA_SCREEN_H; y++)
+    {
+        for (x = 0; x < w; x++)
+        {
+            int srcX = x - offset;
+
+            sMenuFrame[y * w + x] = srcX >= 0 && srcX < sMenuBaseW ? sMenuBase[y * sMenuBaseW + srcX] : 0xFF000000;
+        }
+    }
+    PcMenuDraw(sMenuFrame);
+}
+
+/* Runs the options menu until it closes; the game stays paused meanwhile */
+static void PcRunMenu(const uint32_t* frame)
+{
+    memcpy(sMenuBase, frame, (size_t)gPcScreenW * GBA_SCREEN_H * sizeof(uint32_t));
+    sMenuBaseW = gPcScreenW;
+    sMenuStickX = sMenuStickY = 0;
+    /* The game's options screen opens a section itself */
+    if (!PcMenuIsOpen())
+        PcMenuOpen();
+
+    /* Silence: the game's audio stops with the game */
+    if (sAudioDevice != 0)
+        SDL_ClearQueuedAudio(sAudioDevice);
+
+    while (PcMenuIsOpen() && !sQuit)
+    {
+        PcPollEvents();
+        PcMenuStick();
+        PcComposeMenuFrame();
+        PcDrawFrame(sMenuFrame);
+        PcWaitForNextFrame(0);
+    }
+
+    /* Whatever closed the menu may still be held: keep it from reaching the game */
+    sSuppressedKeys = PcKeyboardKeys() | PcPadKeys();
+    sNextFrameTime = SDL_GetPerformanceCounter();
+}
+
 uint16_t PcHostPresent(const uint32_t* frame)
 {
-    SDL_UpdateTexture(sTexture, NULL, frame, gPcScreenW * sizeof(uint32_t));
-    SDL_SetRenderDrawColor(sRenderer, 0, 0, 0, 255);
-    SDL_RenderClear(sRenderer);
-    SDL_RenderCopy(sRenderer, sTexture, NULL, NULL);
-    SDL_RenderPresent(sRenderer);
+    uint16_t keys;
 
+    PcDrawFrame(frame);
     PcPollEvents();
-    PcWaitForNextFrame();
 
-    return PcKeyboardKeys() | PcPadKeys();
+    if (sOpenMenuRequested || PcMenuIsOpen())
+    {
+        sOpenMenuRequested = 0;
+        PcRunMenu(frame);
+    }
+    else
+    {
+        PcWaitForNextFrame(1);
+    }
+
+    keys = PcKeyboardKeys() | PcPadKeys();
+    sSuppressedKeys &= keys;
+    return keys & ~sSuppressedKeys;
 }
 
 int PcHostShouldQuit(void)
@@ -296,7 +670,9 @@ void PcHostShutdown(void)
         SDL_GameControllerClose(sController);
     if (sAudioDevice != 0)
         SDL_CloseAudioDevice(sAudioDevice);
-    SDL_DestroyTexture(sTexture);
+    if (sTexture != NULL)
+        SDL_DestroyTexture(sTexture);
+    free(sFilterBuffer);
     SDL_DestroyRenderer(sRenderer);
     SDL_DestroyWindow(sWindow);
     SDL_Quit();
