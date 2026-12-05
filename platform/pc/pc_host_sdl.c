@@ -244,6 +244,34 @@ void PcHostRequestQuit(void)
     sQuit = 1;
 }
 
+int PcHostSystemLanguage(void)
+{
+    static const char* const codes[] = { "en", "de", "fr", "it", "es" };
+    SDL_Locale* locales = SDL_GetPreferredLocales();
+    int language = 1;
+    int i, j;
+
+    if (locales == NULL)
+        return 1;
+
+    /* The first preferred language the game has */
+    for (i = 0; locales[i].language != NULL && language == 1; i++)
+    {
+        for (j = 0; j < 5; j++)
+        {
+            if (SDL_strncasecmp(locales[i].language, codes[j], 2) == 0)
+            {
+                language = j + 1;
+                break;
+            }
+        }
+        if (j == 0)
+            break;
+    }
+    SDL_free(locales);
+    return language;
+}
+
 static void PcToggleFullscreen(void)
 {
     gPcConfig.fullscreen = !gPcConfig.fullscreen;

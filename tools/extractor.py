@@ -11,7 +11,7 @@ DATABASE_DEBUG_PATH = "database_debug.json"
 REGIONS = ["us", "eu", "jp", "us_beta", "eu_beta"]
 
 
-def extract_data(region: str, debug: bool, quiet: bool = False) -> None:
+def extract_data(region: str, debug: bool, quiet: bool = False, root: str = ".") -> None:
     if debug:
         region = "us_beta"
     rom: BufferedReader = open(f"mzm_{region}_baserom.gba", "rb")
@@ -27,8 +27,9 @@ def extract_data(region: str, debug: bool, quiet: bool = False) -> None:
         # Create directories if they don't exist
         root_dir = entry.get("dir", DATA_PATH)
         path_obj = Path(root_dir, path)
+        path_inc_obj = Path(root, DATA_INC_PATH, str(path_obj)+".inc")
+        path_obj = Path(root, path_obj)
         path_obj.parent.mkdir(parents=True, exist_ok=True)
-        path_inc_obj = Path(DATA_INC_PATH, str(path_obj)+".inc")
         path_inc_obj.parent.mkdir(parents=True, exist_ok=True)
 
         addr = entry["addr"].get(region)
@@ -102,6 +103,8 @@ if __name__ == "__main__":
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress output")
     parser.add_argument("--sort", action="store_true",
         help="Sort database entries by address")
+    parser.add_argument("--root", type=str, default=".",
+        help="Folder to extract into (data/, sound/ and include/extracted/ are created there)")
     
     args = parser.parse_args()
     if not args.region and not args.debug:
@@ -110,4 +113,4 @@ if __name__ == "__main__":
     if (args.sort):
         sort_by_address(args.debug, args.quiet)
     else:
-        extract_data(args.region, args.debug, args.quiet)
+        extract_data(args.region, args.debug, args.quiet, args.root)

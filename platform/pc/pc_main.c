@@ -88,6 +88,12 @@ static void PcWideInit(void)
     gPcScreenW = GBA_SCREEN_W + 2 * gPcWideMargin;
 }
 
+/* Sets the game's language from the settings (the system's language if none is chosen) */
+void PcApplyLanguageNow(void)
+{
+    PcGameApplyLanguage(gPcConfig.language != 0 ? gPcConfig.language : PcHostSystemLanguage());
+}
+
 /* Changes the widescreen margin while the game runs (options menu) */
 void PcSetWideMargin(int margin)
 {
@@ -190,6 +196,7 @@ void PcRunFrame(void)
     keys = PcHostPresent(sFrameBuffer);
     /* KEYINPUT is active low */
     PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));
+    PcApplyLanguageNow();
 
     sFrameCount++;
     PcSaveFrame();

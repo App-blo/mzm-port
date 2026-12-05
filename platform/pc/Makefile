@@ -3,10 +3,14 @@
 #
 # The game code is compiled as 32-bit, since the decomp assumes 4-byte pointers.
 
-REGION ?= us
+# REGION=eu (default): the European ROM, with its five languages. Its data is extracted apart
+# from the US data, which the GBA build uses:
+#   cp <eu rom> mzm_eu_baserom.gba && python3 tools/extractor.py -r eu --root build/eu
+# REGION=us: the US ROM, data extracted the usual way (make extract).
+REGION ?= eu
 TARGET ?= linux
 
-BUILD_DIR := build/pc_$(TARGET)
+BUILD_DIR := build/pc_$(TARGET)_$(REGION)
 
 ifeq ($(TARGET),win32)
 	CC := i686-w64-mingw32-gcc
@@ -30,9 +34,19 @@ ifeq ($(REGION),us)
 endif
 ifeq ($(REGION),eu)
 	REGION_FLAGS := -DREGION_EU
+	EXTRACT_ROOT := build/eu
 endif
 ifeq ($(REGION),jp)
 	REGION_FLAGS := -DREGION_JP
+endif
+
+# Data extracted to its own folder: searched before the repository's include/ and sound/
+ifneq ($(EXTRACT_ROOT),)
+ifeq ($(wildcard $(EXTRACT_ROOT)/include/extracted),)
+$(error $(EXTRACT_ROOT) is missing, extract the $(REGION) ROM first (see the top of this file))
+endif
+	REGION_FLAGS += -I$(EXTRACT_ROOT)/include
+	SOUND_ASM_FLAGS += --root $(EXTRACT_ROOT)
 endif
 
 # Without SDL2 available, build the headless runner (writes BMP screenshots)

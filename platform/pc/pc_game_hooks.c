@@ -8,7 +8,46 @@
 #include "constants/room.h"
 #include "structs/game_state.h"
 #include "structs/room.h"
+#include "structs/save_file.h"
+#include "macros.h"
 #include "room.h"
+
+extern s8 gLanguage;
+
+/* Number of languages the game has: the European version has five */
+int PcGameLanguageCount(void)
+{
+#ifdef REGION_EU
+    return LANGUAGE_COUNT - LANGUAGE_ENGLISH;
+#else
+    return 1;
+#endif
+}
+
+/*
+ * Sets the language chosen in the options (1 = English ... 5 = Spanish) over the one the game or a
+ * save picked. The PC port has no language select screen.
+ */
+void PcGameApplyLanguage(int language)
+{
+#ifdef REGION_EU
+    s32 i;
+
+    if (language <= 0 || language > LANGUAGE_COUNT - LANGUAGE_ENGLISH)
+        return;
+
+    /*
+     * The game sets gLanguage again from the save data (the files, the game completion info) and
+     * loads graphics in the same frame, so the language is forced there too
+     */
+    gLanguage = LANGUAGE_ENGLISH + language - 1;
+    gGameCompletion.language = gLanguage;
+    for (i = 0; i < ARRAY_SIZE(gSaveFilesInfo); i++)
+        gSaveFilesInfo[i].language = gLanguage;
+#else
+    (void)language;
+#endif
+}
 
 /* Whether the widescreen margins make sense this frame: gameplay, without a full screen picture */
 int PcGameWantsWideView(void)

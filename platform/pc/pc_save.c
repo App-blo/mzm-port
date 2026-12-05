@@ -5,7 +5,8 @@
  * startup and written back whenever its contents change. The file holds the raw 32 KB SRAM
  * image, the same layout GBA emulators use, so saves can be moved between them.
  *
- * Path: MZM_SAV environment variable, otherwise "mzm.sav" next to the game. The headless test
+ * Path: MZM_SAV environment variable, otherwise "mzm.sav" next to the game
+ * ("mzm_eu.sav" for the European version). The headless test
  * build only touches a save file when MZM_SAV is set, so tests never overwrite a real save.
  */
 #include <stdio.h>
@@ -74,7 +75,12 @@ void PcSaveInit(const char* exeDir)
         memcpy(sLastSaved, gPcSram, SAVE_SIZE);
         return;
 #else
+        /* Each region has its own save layout: keep their saves apart */
+#ifdef REGION_EU
+        snprintf(sSavePath, sizeof(sSavePath), "%smzm_eu.sav", exeDir ? exeDir : "");
+#else
         snprintf(sSavePath, sizeof(sSavePath), "%smzm.sav", exeDir ? exeDir : "");
+#endif
 #endif
     }
 

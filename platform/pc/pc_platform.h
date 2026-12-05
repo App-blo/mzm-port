@@ -127,6 +127,7 @@ struct PcConfig {
     int resolutionW;      /* window / fullscreen resolution, 0 = automatic */
     int resolutionH;
     int volume;           /* 0 to 100 */
+    int language;         /* 0 = the system's language, 1 = English ... 5 = Spanish (European version) */
 };
 
 extern struct PcConfig gPcConfig;
@@ -157,6 +158,7 @@ enum PcMenuSection {
     PC_MENU_SECTION_ALL,    /* Esc / F1: everything */
     PC_MENU_SECTION_VIDEO,  /* from the game's options screen */
     PC_MENU_SECTION_AUDIO,
+    PC_MENU_SECTION_LANGUAGE,
 };
 
 void PcMenuOpen(void);
@@ -171,9 +173,17 @@ void PcMenuDraw(uint32_t* dst);
 /* Implemented by the host: apply changed settings, quit */
 void PcHostApplyConfig(void);
 void PcHostRequestQuit(void);
+/* Language of the system: 1 = English, 2 = German, 3 = French, 4 = Italian, 5 = Spanish */
+int PcHostSystemLanguage(void);
 /* Resolutions the screen supports, smallest first */
 int PcHostResolutionCount(void);
 void PcHostGetResolution(int index, int* w, int* h);
+
+/* ---- Game state hooks (pc_game_hooks.c) ---- */
+/* Number of languages the game has (1 for the US version) */
+int PcGameLanguageCount(void);
+/* Forces a language (gPcConfig.language), every frame */
+void PcGameApplyLanguage(int language);
 
 /* ---- Widescreen at runtime (pc_main.c) ---- */
 void PcSetWideMargin(int margin);

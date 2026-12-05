@@ -1005,11 +1005,14 @@ u32 TitleScreenCheckPlayEffects(void)
             TITLE_SCREEN_DATA.oamTimings[2].menuOption = TITLE_SCREEN_MENU_OPTION_START_GAME;
             tmp2 = TRUE;
         }
+#ifndef PLATFORM_PC
+        // PC: the language is chosen in the options, the title screen only has "Start game"
         else if (gChangedInput & KEY_DOWN && TITLE_SCREEN_DATA.oamTimings[2].menuOption == TITLE_SCREEN_MENU_OPTION_START_GAME)
         {
             TITLE_SCREEN_DATA.oamTimings[2].menuOption = TITLE_SCREEN_MENU_OPTION_LANGUAGE;
             tmp2 = TRUE;
         }
+#endif // !PLATFORM_PC
 
         if (tmp2)
         {
@@ -1330,6 +1333,21 @@ void TitleScreenInit(void)
     CallLZ77UncompVram(sTitleScreenMenuGfxPointers[(gLanguage - LANGUAGE_ENGLISH) * 2], VRAM_BASE + 0xE800);
     CallLZ77UncompVram(sTitleScreenMenuGfxPointers[(gLanguage - LANGUAGE_ENGLISH) * 2 + 1], VRAM_BASE + 0xEC00);
     TitleScreenSetMenuPalette(TITLE_SCREEN_DATA.oamTimings[2].menuOption);
+#ifdef PLATFORM_PC
+    {
+        // PC: hide "Language", the language is chosen in the options. Its cells get the empty
+        // cell left of it
+        u16* dst = VRAM_BASE + 0x3D6 + sTitleScreenPageData[0].tiletablePage * 0x800;
+        u16 empty = dst[-1];
+        u16 i;
+
+        for (i = 0; i < 8; i++)
+        {
+            dst[i] = empty;
+            dst[i + 0x20] = empty;
+        }
+    }
+#endif // PLATFORM_PC
 #endif // REGION_EU
 
     // Undefined

@@ -14,6 +14,7 @@ struct PcConfig gPcConfig = {
     .resolutionW = 0,
     .resolutionH = 0,
     .volume = 100,
+    .language = 0,
 };
 
 static char sConfigPath[1024];
@@ -33,6 +34,7 @@ static const struct PcConfigKey sKeys[] = {
     { "resolution_width", &gPcConfig.resolutionW, 0, 16384 },
     { "resolution_height", &gPcConfig.resolutionH, 0, 16384 },
     { "volume", &gPcConfig.volume, 0, 100 },
+    { "language", &gPcConfig.language, 0, 5 },
 };
 
 #define KEY_COUNT (int)(sizeof(sKeys) / sizeof(sKeys[0]))
@@ -101,6 +103,7 @@ void PcConfigSave(void)
     fprintf(f, "# widescreen: extra pixels on each side of the screen (0 = GBA, 22 = 16:9)\n");
     fprintf(f, "# filter: 0 = none, 1 = smooth (xBR style), 2 = scanlines, 3 = LCD grid\n");
     fprintf(f, "# resolution: 0 x 0 = automatic\n");
+    fprintf(f, "# language: 0 = the system's, 1 = English, 2 = German, 3 = French, 4 = Italian, 5 = Spanish\n");
     for (i = 0; i < KEY_COUNT; i++)
         fprintf(f, "%s = %d\n", sKeys[i].name, *sKeys[i].value);
     fclose(f);

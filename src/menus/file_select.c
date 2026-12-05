@@ -2566,6 +2566,9 @@ static void OptionsSetupTiletable(void)
     // PC port settings, always available
     *pOptions++ = OPTION_PC_VIDEO;
     *pOptions++ = OPTION_PC_AUDIO;
+#ifdef REGION_EU
+    *pOptions++ = OPTION_PC_LANGUAGE;
+#endif // REGION_EU
 #endif // PLATFORM_PC
 
     for (i = OPTION_SOUND_TEST; i <= ARRAY_SIZE(FILE_SELECT_DATA.optionsUnlocked); i++)
@@ -2676,6 +2679,7 @@ void PcMenuOpenSection(s32 section);
 
 #define PC_MENU_SECTION_VIDEO 1
 #define PC_MENU_SECTION_AUDIO 2
+#define PC_MENU_SECTION_LANGUAGE 3
 
 /**
  * Glyphs for the labels of the PC options, in the style of the options font: 7 rows of fill
@@ -2689,16 +2693,25 @@ struct OptionsPcGlyph {
 
 static const struct OptionsPcGlyph sOptionsPcGlyphs[] = {
     { 'A', 5, { "..4..", ".4.4.", "4...4", "4...4", "44444", "4...4", "4...4" } },
+    { 'C', 5, { "44444", "4....", "4....", "4....", "4....", "4....", "44444" } },
     { 'D', 5, { "4444.", "4...4", "4...4", "4...4", "4...4", "4...4", "4444." } },
     { 'E', 4, { "4444", "4...", "4...", "4444", "4...", "4...", "4444" } },
+    { 'G', 5, { "44444", "4....", "4....", "4.444", "4...4", "4...4", "44444" } },
+    { 'H', 5, { "4...4", "4...4", "4...4", "44444", "4...4", "4...4", "4...4" } },
     { 'I', 3, { "444", ".4.", ".4.", ".4.", ".4.", ".4.", "444" } },
+    { 'L', 4, { "4...", "4...", "4...", "4...", "4...", "4...", "4444" } },
+    { 'M', 5, { "4...4", "44.44", "4.4.4", "4.4.4", "4...4", "4...4", "4...4" } },
+    { 'N', 5, { "4...4", "44..4", "4.4.4", "4.4.4", "4..44", "4...4", "4...4" } },
     { 'O', 5, { "44444", "4...4", "4...4", "4...4", "4...4", "4...4", "44444" } },
+    { 'P', 5, { "4444.", "4...4", "4...4", "4444.", "4....", "4....", "4...." } },
+    { 'R', 5, { "4444.", "4...4", "4...4", "4444.", "4.4..", "4..4.", "4...4" } },
+    { 'S', 5, { "44444", "4....", "4....", "44444", "....4", "....4", "44444" } },
     { 'U', 5, { "4...4", "4...4", "4...4", "4...4", "4...4", "4...4", "44444" } },
     { 'V', 5, { "4...4", "4...4", "4...4", "4...4", "4...4", ".4.4.", "..4.." } },
 };
 
 // Width of the free area of the options text graphics each label is drawn in, in tiles
-#define OPTIONS_PC_LABEL_TILES 10
+#define OPTIONS_PC_LABEL_TILES 8
 
 /**
  * @brief Sets a pixel of a 16 pixels tall label strip in the options text graphics
@@ -2797,6 +2810,17 @@ static void OptionsPcDrawLabel(const char* text, u16 firstTile, u8 row)
     }
 }
 
+#ifdef REGION_EU
+// "Language", in each language
+static const char* const sOptionsPcLanguageLabels[LANGUAGE_COUNT - LANGUAGE_ENGLISH] = {
+    [LANGUAGE_ENGLISH - LANGUAGE_ENGLISH] = "LANGUAGE",
+    [LANGUAGE_GERMAN - LANGUAGE_ENGLISH] = "SPRACHE",
+    [LANGUAGE_FRENCH - LANGUAGE_ENGLISH] = "LANGUE",
+    [LANGUAGE_ITALIAN - LANGUAGE_ENGLISH] = "LINGUA",
+    [LANGUAGE_SPANISH - LANGUAGE_ENGLISH] = "IDIOMA",
+};
+#endif // REGION_EU
+
 /**
  * @brief Draws the labels of the PC options in unused parts of the options text graphics
  *
@@ -2807,11 +2831,16 @@ static void OptionsPcSetupLabels(void)
 
     for (i = 0; i < ARRAY_SIZE(FILE_SELECT_DATA.optionsUnlocked) && FILE_SELECT_DATA.optionsUnlocked[i] != OPTION_NONE; i++)
     {
-        // The free space right of "GALLERY", and the "METROID FUSION LINK" label, unused on PC
+        // In the graphics of the "METROID FUSION LINK" and "ORIGINAL METROID" labels, unused on
+        // PC. The tile table is the same in every language, so these places are too
         if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_VIDEO)
             OptionsPcDrawLabel("VIDEO", 0xB0, i);
         else if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_AUDIO)
-            OptionsPcDrawLabel("AUDIO", 0xA6, i);
+            OptionsPcDrawLabel("AUDIO", 0xF0, i);
+#ifdef REGION_EU
+        else if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_LANGUAGE)
+            OptionsPcDrawLabel(sOptionsPcLanguageLabels[gLanguage - LANGUAGE_ENGLISH], 0xB8, i);
+#endif // REGION_EU
     }
 }
 
@@ -2823,14 +2852,29 @@ static void OptionsPcSetupLabels(void)
  */
 static u8 OptionsPcSettingsHandler(void)
 {
+    static Language sLanguageBefore;
+    OptionId option = FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected];
+
     if (FILE_SELECT_DATA.subMenuStage == 0)
     {
         SoundPlay(SOUND_OPEN_SUB_MENU);
-        PcMenuOpenSection(FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected] == OPTION_PC_VIDEO ?
-            PC_MENU_SECTION_VIDEO : PC_MENU_SECTION_AUDIO);
+        sLanguageBefore = gLanguage;
+        PcMenuOpenSection(option == OPTION_PC_VIDEO ? PC_MENU_SECTION_VIDEO :
+            option == OPTION_PC_AUDIO ? PC_MENU_SECTION_AUDIO : PC_MENU_SECTION_LANGUAGE);
         FILE_SELECT_DATA.subMenuStage++;
         return FALSE;
     }
+
+#ifdef REGION_EU
+    // The language changed: reload the text graphics of the file select and options screens
+    if (gLanguage != sLanguageBefore && !INVALID_EU_LANGUAGE(gLanguage))
+    {
+        CallLZ77UncompVram(sFileSelectLargeTextGfxPointers[gLanguage - LANGUAGE_ENGLISH], VRAM_BASE + 0x4800);
+        CallLZ77UncompVram(sFileSelectDifficultyTextGfxPointers[gLanguage - LANGUAGE_ENGLISH], VRAM_BASE + 0x3400);
+        CallLZ77UncompVram(sFileSelectOptionsTextGfxPointers[gLanguage - LANGUAGE_ENGLISH], VRAM_BASE + 0xC00);
+        OptionsPcSetupLabels();
+    }
+#endif // REGION_EU
 
     SoundPlay(SOUND_CLOSE_SUB_MENU);
     return TRUE;
@@ -3216,6 +3260,10 @@ static struct OptionsSubMenuInfo sOptionsSubMenuInfo[OPTION_COUNT + 1] = {
         .gameMode = 0
     },
     [OPTION_PC_AUDIO] = {
+        .pFunction = OptionsPcSettingsHandler,
+        .gameMode = 0
+    },
+    [OPTION_PC_LANGUAGE] = {
         .pFunction = OptionsPcSettingsHandler,
         .gameMode = 0
     },

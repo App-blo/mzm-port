@@ -131,6 +131,7 @@ enum PcMenuItem {
     ITEM_MODE,
     ITEM_RESOLUTION,
     ITEM_VOLUME,
+    ITEM_LANGUAGE,
     ITEM_QUIT,
     ITEM_BACK,
     ITEM_COUNT
@@ -138,13 +139,17 @@ enum PcMenuItem {
 
 /* Items of each section: the full menu (Esc), and the ones opened from the game's options */
 static const int sItemsAll[] = {
-    ITEM_RESUME, ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_VOLUME, ITEM_QUIT,
+    ITEM_RESUME, ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_VOLUME, ITEM_LANGUAGE,
+    ITEM_QUIT,
 };
 static const int sItemsVideo[] = {
     ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_BACK,
 };
 static const int sItemsAudio[] = {
     ITEM_VOLUME, ITEM_BACK,
+};
+static const int sItemsLanguage[] = {
+    ITEM_LANGUAGE, ITEM_BACK,
 };
 
 struct PcMenuSectionInfo {
@@ -157,6 +162,7 @@ static const struct PcMenuSectionInfo sSections[] = {
     [PC_MENU_SECTION_ALL] = { "OPCIONES", sItemsAll, (int)(sizeof(sItemsAll) / sizeof(sItemsAll[0])) },
     [PC_MENU_SECTION_VIDEO] = { "VIDEO", sItemsVideo, (int)(sizeof(sItemsVideo) / sizeof(sItemsVideo[0])) },
     [PC_MENU_SECTION_AUDIO] = { "AUDIO", sItemsAudio, (int)(sizeof(sItemsAudio) / sizeof(sItemsAudio[0])) },
+    [PC_MENU_SECTION_LANGUAGE] = { "IDIOMA", sItemsLanguage, (int)(sizeof(sItemsLanguage) / sizeof(sItemsLanguage[0])) },
 };
 
 struct PcWideChoice {
@@ -182,13 +188,29 @@ static int sOpen;
 static int sSelected;
 static int sConfirmQuit;
 static const struct PcMenuSectionInfo* sSection = &sSections[PC_MENU_SECTION_ALL];
+/* Items shown: the section's, without the ones this version of the game has no use for */
+static int sItems[16];
+static int sItemCount;
+
+static const char* const sLanguageNames[] = {
+    "SISTEMA", "ENGLISH", "DEUTSCH", "FRANCAIS", "ITALIANO", "ESPANOL",
+};
 
 void PcMenuOpenSection(int section)
 {
+    int i;
+
     if (section < 0 || section >= (int)(sizeof(sSections) / sizeof(sSections[0])))
         section = PC_MENU_SECTION_ALL;
 
     sSection = &sSections[section];
+    sItemCount = 0;
+    for (i = 0; i < sSection->count; i++)
+    {
+        if (sSection->items[i] == ITEM_LANGUAGE && PcGameLanguageCount() <= 1)
+            continue;
+        sItems[sItemCount++] = sSection->items[i];
+    }
     sOpen = 1;
     sSelected = 0;
     sConfirmQuit = 0;
@@ -225,7 +247,7 @@ static void PcMenuChange(int delta)
 {
     int index;
 
-    switch (sSection->items[sSelected])
+    switch (sItems[sSelected])
     {
         case ITEM_SCREEN:
             index = PcWideChoiceIndex();
@@ -277,6 +299,10 @@ static void PcMenuChange(int delta)
             break;
         }
 
+        case ITEM_LANGUAGE:
+            gPcConfig.language = (gPcConfig.language + delta + PcGameLanguageCount() + 1) % (PcGameLanguageCount() + 1);
+            break;
+
         case ITEM_VOLUME:
             gPcConfig.volume += delta * 10;
             if (gPcConfig.volume < 0)
@@ -315,11 +341,11 @@ void PcMenuInput(int input)
     switch (input)
     {
         case PC_MENU_UP:
-            sSelected = (sSelected + sSection->count - 1) % sSection->count;
+            sSelected = (sSelected + sItemCount - 1) % sItemCount;
             break;
 
         case PC_MENU_DOWN:
-            sSelected = (sSelected + 1) % sSection->count;
+            sSelected = (sSelected + 1) % sItemCount;
             break;
 
         case PC_MENU_LEFT:
@@ -331,9 +357,9 @@ void PcMenuInput(int input)
             break;
 
         case PC_MENU_ACCEPT:
-            if (sSection->items[sSelected] == ITEM_RESUME || sSection->items[sSelected] == ITEM_BACK)
+            if (sItems[sSelected] == ITEM_RESUME || sItems[sSelected] == ITEM_BACK)
                 PcMenuClose();
-            else if (sSection->items[sSelected] == ITEM_QUIT)
+            else if (sItems[sSelected] == ITEM_QUIT)
                 sConfirmQuit = 1;
             else
                 PcMenuChange(1);
@@ -393,6 +419,11 @@ static void PcMenuItemText(int item, char* label, char* value, size_t size)
             snprintf(value, size, "%d%%", gPcConfig.volume);
             break;
 
+        case ITEM_LANGUAGE:
+            snprintf(label, size, "IDIOMA");
+            snprintf(value, size, "%s", sLanguageNames[gPcConfig.language]);
+            break;
+
         case ITEM_QUIT:
             snprintf(label, size, "SALIR DEL JUEGO");
             break;
@@ -416,7 +447,7 @@ static void PcFillRect(uint32_t* dst, int x, int y, int w, int h, uint32_t color
 void PcMenuDraw(uint32_t* dst)
 {
     const int panelW = 200;
-    const int panelH = 36 + 12 * sSection->count;
+    const int panelH = 36 + 12 * sItemCount;
     const int panelX = (gPcScreenW - panelW) / 2;
     const int panelY = (GBA_SCREEN_H - panelH) / 2;
     int i, y;
@@ -445,12 +476,12 @@ void PcMenuDraw(uint32_t* dst)
         return;
     }
 
-    for (i = 0, y = panelY + 22; i < sSection->count; i++, y += 12)
+    for (i = 0, y = panelY + 22; i < sItemCount; i++, y += 12)
     {
         char label[32], value[32];
         uint32_t color = i == sSelected ? COLOR_SELECTED : COLOR_TEXT;
 
-        PcMenuItemText(sSection->items[i], label, value, sizeof(label));
+        PcMenuItemText(sItems[i], label, value, sizeof(label));
 
         if (i == sSelected)
             PcDrawText(dst, panelX + 6, y, ">", COLOR_SELECTED);

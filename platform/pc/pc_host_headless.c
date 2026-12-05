@@ -156,6 +156,12 @@ void PcHostRequestQuit(void)
     sMaxFrames = 0;
 }
 
+int PcHostSystemLanguage(void)
+{
+    /* Tests always start in English */
+    return 1;
+}
+
 int PcHostResolutionCount(void)
 {
     return 3;
@@ -288,11 +294,23 @@ uint16_t PcHostPresent(const uint32_t* frame)
         }
     }
 
-    /* A menu opened by the game (options screen): record it, then close it */
+    /*
+     * A menu opened by the game (options screen): apply the menu keys of MZM_GAMEMENU_KEYS
+     * (U, D, L, R), record it, then close it
+     */
     if (PcMenuIsOpen())
     {
         static uint32_t sMenuShot[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+        const char* keys = getenv("MZM_GAMEMENU_KEYS");
         char path[64];
+
+        for (; keys != NULL && *keys; keys++)
+        {
+            if (*keys == 'U') PcMenuInput(PC_MENU_UP);
+            if (*keys == 'D') PcMenuInput(PC_MENU_DOWN);
+            if (*keys == 'L') PcMenuInput(PC_MENU_LEFT);
+            if (*keys == 'R') PcMenuInput(PC_MENU_RIGHT);
+        }
 
         memcpy(sMenuShot, frame, (size_t)gPcScreenW * GBA_SCREEN_H * sizeof(uint32_t));
         PcMenuDraw(sMenuShot);

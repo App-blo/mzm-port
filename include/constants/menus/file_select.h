@@ -342,6 +342,7 @@ MAKE_ENUM(u8, OptionId) {
     // PC port settings, they open the PC options overlay
     OPTION_PC_VIDEO,
     OPTION_PC_AUDIO,
+    OPTION_PC_LANGUAGE,
 #endif // PLATFORM_PC
 
     OPTION_COUNT

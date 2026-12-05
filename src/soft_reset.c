@@ -25,6 +25,10 @@ static u32 LanguageSelectHandler(void);
  * 
  * @return u32 bool, ended
  */
+#ifdef PLATFORM_PC
+void PcApplyLanguageNow(void);
+#endif // PLATFORM_PC
+
 u32 SoftResetHandler(void)
 {
     switch (gSubGameMode1)
@@ -319,6 +323,10 @@ void SoftResetInit(void)
     WRITE_16(REG_BG3VOFS, 0);
     
 #ifdef REGION_EU
+#ifdef PLATFORM_PC
+    // The language comes from the PC options (platform/pc), set it before anything loads
+    PcApplyLanguageNow();
+#endif // PLATFORM_PC
     LANGUAGE_SELECT_DATA.selectedLanguage = gLanguage;
 
     if (INVALID_EU_LANGUAGE(LANGUAGE_SELECT_DATA.selectedLanguage))
@@ -330,6 +338,11 @@ void SoftResetInit(void)
     {
         LANGUAGE_SELECT_DATA.loadLanguageSelect = gSubGameMode1 == 7;
     }
+
+#ifdef PLATFORM_PC
+    // No language select screen: the language is chosen in the options
+    LANGUAGE_SELECT_DATA.loadLanguageSelect = FALSE;
+#endif // PLATFORM_PC
 
     if (LANGUAGE_SELECT_DATA.loadLanguageSelect)
     {
