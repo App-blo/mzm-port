@@ -15,7 +15,23 @@ struct PcConfig gPcConfig = {
     .resolutionH = 0,
     .volume = 100,
     .language = 0,
+    .keyBind = { 27, 29, 42, 40, 79, 80, 82, 81, 22, 4 },
+    .padBind = { 0, 1, 4, 6, 14, 13, 11, 12, 10, 9 },
 };
+
+/*
+ * Default controls, by GBA key bit: A, B, Select, Start, Right, Left, Up, Down, R, L.
+ * Keyboard (SDL scancodes): X, Z, Backspace, Enter, arrows, S, A.
+ * Gamepad (SDL buttons): south, east, Back, Start, d-pad, shoulders.
+ */
+static const int sDefaultKeyBind[PC_KEY_COUNT] = { 27, 29, 42, 40, 79, 80, 82, 81, 22, 4 };
+static const int sDefaultPadBind[PC_KEY_COUNT] = { 0, 1, 4, 6, 14, 13, 11, 12, 10, 9 };
+
+void PcConfigResetControls(void)
+{
+    memcpy(gPcConfig.keyBind, sDefaultKeyBind, sizeof(sDefaultKeyBind));
+    memcpy(gPcConfig.padBind, sDefaultPadBind, sizeof(sDefaultPadBind));
+}
 
 static char sConfigPath[1024];
 
@@ -35,6 +51,26 @@ static const struct PcConfigKey sKeys[] = {
     { "resolution_height", &gPcConfig.resolutionH, 0, 16384 },
     { "volume", &gPcConfig.volume, 0, 100 },
     { "language", &gPcConfig.language, 0, 5 },
+    { "key_a", &gPcConfig.keyBind[0], 0, 511 },
+    { "key_b", &gPcConfig.keyBind[1], 0, 511 },
+    { "key_select", &gPcConfig.keyBind[2], 0, 511 },
+    { "key_start", &gPcConfig.keyBind[3], 0, 511 },
+    { "key_right", &gPcConfig.keyBind[4], 0, 511 },
+    { "key_left", &gPcConfig.keyBind[5], 0, 511 },
+    { "key_up", &gPcConfig.keyBind[6], 0, 511 },
+    { "key_down", &gPcConfig.keyBind[7], 0, 511 },
+    { "key_r", &gPcConfig.keyBind[8], 0, 511 },
+    { "key_l", &gPcConfig.keyBind[9], 0, 511 },
+    { "pad_a", &gPcConfig.padBind[0], 0, 127 },
+    { "pad_b", &gPcConfig.padBind[1], 0, 127 },
+    { "pad_select", &gPcConfig.padBind[2], 0, 127 },
+    { "pad_start", &gPcConfig.padBind[3], 0, 127 },
+    { "pad_right", &gPcConfig.padBind[4], 0, 127 },
+    { "pad_left", &gPcConfig.padBind[5], 0, 127 },
+    { "pad_up", &gPcConfig.padBind[6], 0, 127 },
+    { "pad_down", &gPcConfig.padBind[7], 0, 127 },
+    { "pad_r", &gPcConfig.padBind[8], 0, 127 },
+    { "pad_l", &gPcConfig.padBind[9], 0, 127 },
 };
 
 #define KEY_COUNT (int)(sizeof(sKeys) / sizeof(sKeys[0]))
@@ -44,6 +80,7 @@ void PcConfigLoad(const char* dir)
     char line[256];
     FILE* f;
 
+    PcConfigResetControls();
     snprintf(sConfigPath, sizeof(sConfigPath), "%smzm.ini", dir ? dir : "");
     f = fopen(sConfigPath, "r");
     if (f == NULL)
@@ -104,7 +141,21 @@ void PcConfigSave(void)
     fprintf(f, "# filter: 0 = none, 1 = smooth (xBR style), 2 = scanlines, 3 = LCD grid\n");
     fprintf(f, "# resolution: 0 x 0 = automatic\n");
     fprintf(f, "# language: 0 = the system's, 1 = English, 2 = German, 3 = French, 4 = Italian, 5 = Spanish\n");
+    fprintf(f, "# key_*: keyboard scancodes, pad_*: gamepad buttons (100 / 101: left / right trigger)\n");
     for (i = 0; i < KEY_COUNT; i++)
-        fprintf(f, "%s = %d\n", sKeys[i].name, *sKeys[i].value);
+    {
+        char name[32] = "";
+
+        /* The name of the key / button, as a reminder (only the number is read) */
+        if (strncmp(sKeys[i].name, "key_", 4) == 0)
+            PcHostInputName(PC_INPUT_KEYBOARD, *sKeys[i].value, name, sizeof(name));
+        else if (strncmp(sKeys[i].name, "pad_", 4) == 0)
+            PcHostInputName(PC_INPUT_GAMEPAD, *sKeys[i].value, name, sizeof(name));
+
+        if (name[0] != '\0')
+            fprintf(f, "%s = %d  # %s\n", sKeys[i].name, *sKeys[i].value, name);
+        else
+            fprintf(f, "%s = %d\n", sKeys[i].name, *sKeys[i].value);
+    }
     fclose(f);
 }

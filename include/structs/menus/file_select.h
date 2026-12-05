@@ -113,7 +113,7 @@ struct FileSelectData {
     u8 timeAttackBestTimes[2][6];
 #ifdef PLATFORM_PC
     // The PC options make the list longer
-    OptionId optionsUnlocked[8];
+    OptionId optionsUnlocked[9];
 #else // !PLATFORM_PC
     OptionId optionsUnlocked[7];
 #endif // PLATFORM_PC

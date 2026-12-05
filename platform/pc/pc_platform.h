@@ -88,6 +88,17 @@ extern int32_t gPcHudOamCount;
 #define PC_KEY_DOWN   (1 << 7)
 #define PC_KEY_R      (1 << 8)
 #define PC_KEY_L      (1 << 9)
+#define PC_KEY_COUNT  10
+
+/* Gamepad inputs: SDL game controller buttons, plus the two triggers */
+#define PC_PAD_TRIGGER_LEFT  100
+#define PC_PAD_TRIGGER_RIGHT 101
+
+/* Input devices, for the controls */
+enum PcInputDevice {
+    PC_INPUT_KEYBOARD,
+    PC_INPUT_GAMEPAD,
+};
 
 /* ---- DMA (pc_dma.c) ---- */
 void PcDmaSet(int channel, const volatile void* src, volatile void* dst, unsigned int cnt);
@@ -128,7 +139,13 @@ struct PcConfig {
     int resolutionH;
     int volume;           /* 0 to 100 */
     int language;         /* 0 = the system's language, 1 = English ... 5 = Spanish (European version) */
+    /* Controls, indexed by GBA key bit (PC_KEY_*): keyboard scancode and gamepad input (PC_PAD_*) */
+    int keyBind[PC_KEY_COUNT];
+    int padBind[PC_KEY_COUNT];
 };
+
+/* Restores the default controls */
+void PcConfigResetControls(void);
 
 extern struct PcConfig gPcConfig;
 /* Reads <dir>mzm.ini; the defaults stay for anything missing */
@@ -159,12 +176,17 @@ enum PcMenuSection {
     PC_MENU_SECTION_VIDEO,  /* from the game's options screen */
     PC_MENU_SECTION_AUDIO,
     PC_MENU_SECTION_LANGUAGE,
+    PC_MENU_SECTION_CONTROLS,
 };
 
 void PcMenuOpen(void);
 /* Opens the menu on one section; the host runs it at the end of the frame */
 void PcMenuOpenSection(int section);
 int PcMenuIsOpen(void);
+/* Whether the menu waits for a key or button to assign to a control */
+int PcMenuIsWaitingBind(void);
+/* Gives the menu the key / button pressed while it waits (code < 0: cancel) */
+void PcMenuBind(int device, int code);
 /* Applies one input; settings changes are applied right away through the callbacks below */
 void PcMenuInput(int input);
 /* Draws the menu over a darkened frame, dst is gPcScreenW x GBA_SCREEN_H */
@@ -175,6 +197,8 @@ void PcHostApplyConfig(void);
 void PcHostRequestQuit(void);
 /* Language of the system: 1 = English, 2 = German, 3 = French, 4 = Italian, 5 = Spanish */
 int PcHostSystemLanguage(void);
+/* Name of a key (scancode) or gamepad input, for the menu and mzm.ini */
+void PcHostInputName(int device, int code, char* name, size_t size);
 /* Resolutions the screen supports, smallest first */
 int PcHostResolutionCount(void);
 void PcHostGetResolution(int index, int* w, int* h);

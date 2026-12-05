@@ -156,6 +156,31 @@ void PcHostRequestQuit(void)
     sMaxFrames = 0;
 }
 
+void PcHostInputName(int device, int code, char* name, size_t size)
+{
+    /* No SDL here: the defaults by number, enough for the test screenshots */
+    static const struct { int code; const char* name; } keys[] = {
+        { 4, "A" }, { 22, "S" }, { 27, "X" }, { 29, "Z" }, { 40, "RETURN" }, { 42, "BACKSPACE" },
+        { 79, "RIGHT" }, { 80, "LEFT" }, { 81, "DOWN" }, { 82, "UP" },
+    };
+    static const char* const buttons[] = {
+        "A", "B", "X", "Y", "BACK", "GUIDE", "START", "LS", "RS", "LB", "RB", "D-ARR", "D-ABA", "D-IZQ", "D-DER",
+    };
+    size_t i;
+
+    snprintf(name, size, "%d", code);
+    if (device == PC_INPUT_KEYBOARD)
+    {
+        for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+            if (keys[i].code == code)
+                snprintf(name, size, "%s", keys[i].name);
+    }
+    else if (code >= 0 && code < (int)(sizeof(buttons) / sizeof(buttons[0])))
+    {
+        snprintf(name, size, "%s", buttons[code]);
+    }
+}
+
 int PcHostSystemLanguage(void)
 {
     /* Tests always start in English */
@@ -306,6 +331,7 @@ uint16_t PcHostPresent(const uint32_t* frame)
 
         for (; keys != NULL && *keys; keys++)
         {
+            if (*keys == 'A') PcMenuInput(PC_MENU_ACCEPT);
             if (*keys == 'U') PcMenuInput(PC_MENU_UP);
             if (*keys == 'D') PcMenuInput(PC_MENU_DOWN);
             if (*keys == 'L') PcMenuInput(PC_MENU_LEFT);

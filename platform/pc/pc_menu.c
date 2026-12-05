@@ -134,13 +134,17 @@ enum PcMenuItem {
     ITEM_LANGUAGE,
     ITEM_QUIT,
     ITEM_BACK,
-    ITEM_COUNT
+    ITEM_RESET_CONTROLS,
+    ITEM_CONTROLS,
+    ITEM_COUNT,
+    /* ITEM_BIND + PC_KEY bit: the control of one GBA key */
+    ITEM_BIND = 100
 };
 
 /* Items of each section: the full menu (Esc), and the ones opened from the game's options */
 static const int sItemsAll[] = {
     ITEM_RESUME, ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_VOLUME, ITEM_LANGUAGE,
-    ITEM_QUIT,
+    ITEM_CONTROLS, ITEM_QUIT,
 };
 static const int sItemsVideo[] = {
     ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_BACK,
@@ -150,6 +154,15 @@ static const int sItemsAudio[] = {
 };
 static const int sItemsLanguage[] = {
     ITEM_LANGUAGE, ITEM_BACK,
+};
+static const int sItemsControls[] = {
+    ITEM_BIND + 6, ITEM_BIND + 7, ITEM_BIND + 5, ITEM_BIND + 4, ITEM_BIND + 0, ITEM_BIND + 1,
+    ITEM_BIND + 9, ITEM_BIND + 8, ITEM_BIND + 3, ITEM_BIND + 2, ITEM_RESET_CONTROLS, ITEM_BACK,
+};
+
+/* Names of the GBA keys, by bit */
+static const char* const sGbaKeyNames[PC_KEY_COUNT] = {
+    "A", "B", "SELECT", "START", "DERECHA", "IZQUIERDA", "ARRIBA", "ABAJO", "R", "L",
 };
 
 struct PcMenuSectionInfo {
@@ -163,6 +176,7 @@ static const struct PcMenuSectionInfo sSections[] = {
     [PC_MENU_SECTION_VIDEO] = { "VIDEO", sItemsVideo, (int)(sizeof(sItemsVideo) / sizeof(sItemsVideo[0])) },
     [PC_MENU_SECTION_AUDIO] = { "AUDIO", sItemsAudio, (int)(sizeof(sItemsAudio) / sizeof(sItemsAudio[0])) },
     [PC_MENU_SECTION_LANGUAGE] = { "IDIOMA", sItemsLanguage, (int)(sizeof(sItemsLanguage) / sizeof(sItemsLanguage[0])) },
+    [PC_MENU_SECTION_CONTROLS] = { "CONTROLES", sItemsControls, (int)(sizeof(sItemsControls) / sizeof(sItemsControls[0])) },
 };
 
 struct PcWideChoice {
@@ -191,6 +205,11 @@ static const struct PcMenuSectionInfo* sSection = &sSections[PC_MENU_SECTION_ALL
 /* Items shown: the section's, without the ones this version of the game has no use for */
 static int sItems[16];
 static int sItemCount;
+/* GBA key bit waiting for a key / button, or -1 */
+static int sWaitingBind = -1;
+/* Section to go back to from the controls (they open from the full menu too) */
+static int sReturnSection = -1;
+static int sReturnSelected;
 
 static const char* const sLanguageNames[] = {
     "SISTEMA", "ENGLISH", "DEUTSCH", "FRANCAIS", "ITALIANO", "ESPANOL",
@@ -214,6 +233,33 @@ void PcMenuOpenSection(int section)
     sOpen = 1;
     sSelected = 0;
     sConfirmQuit = 0;
+    sWaitingBind = -1;
+    sReturnSection = -1;
+}
+
+int PcMenuIsWaitingBind(void)
+{
+    return sOpen && sWaitingBind >= 0;
+}
+
+/* Assigns a key / button to the GBA key waiting for one; the GBA key that had it gets the old one */
+void PcMenuBind(int device, int code)
+{
+    int* binds = device == PC_INPUT_GAMEPAD ? gPcConfig.padBind : gPcConfig.keyBind;
+    int i;
+
+    if (sWaitingBind < 0)
+        return;
+
+    if (code >= 0)
+    {
+        for (i = 0; i < PC_KEY_COUNT; i++)
+            if (i != sWaitingBind && binds[i] == code)
+                binds[i] = binds[sWaitingBind];
+        binds[sWaitingBind] = code;
+        PcConfigSave();
+    }
+    sWaitingBind = -1;
 }
 
 void PcMenuOpen(void)
@@ -228,6 +274,17 @@ int PcMenuIsOpen(void)
 
 static void PcMenuClose(void)
 {
+    /* The controls opened from the full menu go back to it */
+    if (sReturnSection >= 0)
+    {
+        int selected = sReturnSelected;
+
+        PcMenuOpenSection(sReturnSection);
+        sSelected = selected;
+        PcConfigSave();
+        return;
+    }
+
     sOpen = 0;
     PcConfigSave();
 }
@@ -323,6 +380,10 @@ void PcMenuInput(int input)
     if (!sOpen)
         return;
 
+    /* The host gives the next key / button to PcMenuBind */
+    if (sWaitingBind >= 0)
+        return;
+
     if (sConfirmQuit)
     {
         if (input == PC_MENU_ACCEPT)
@@ -361,6 +422,21 @@ void PcMenuInput(int input)
                 PcMenuClose();
             else if (sItems[sSelected] == ITEM_QUIT)
                 sConfirmQuit = 1;
+            else if (sItems[sSelected] >= ITEM_BIND)
+                sWaitingBind = sItems[sSelected] - ITEM_BIND;
+            else if (sItems[sSelected] == ITEM_RESET_CONTROLS)
+            {
+                PcConfigResetControls();
+                PcConfigSave();
+            }
+            else if (sItems[sSelected] == ITEM_CONTROLS)
+            {
+                int selected = sSelected;
+
+                PcMenuOpenSection(PC_MENU_SECTION_CONTROLS);
+                sReturnSection = PC_MENU_SECTION_ALL;
+                sReturnSelected = selected;
+            }
             else
                 PcMenuChange(1);
             break;
@@ -431,6 +507,34 @@ static void PcMenuItemText(int item, char* label, char* value, size_t size)
         case ITEM_BACK:
             snprintf(label, size, "VOLVER");
             break;
+
+        case ITEM_RESET_CONTROLS:
+            snprintf(label, size, "RESTABLECER");
+            break;
+
+        case ITEM_CONTROLS:
+            snprintf(label, size, "CONTROLES");
+            break;
+
+        default:
+            if (item >= ITEM_BIND && item < ITEM_BIND + PC_KEY_COUNT)
+            {
+                int bit = item - ITEM_BIND;
+                char key[24], pad[24];
+
+                snprintf(label, size, "%s", sGbaKeyNames[bit]);
+                if (sWaitingBind == bit)
+                {
+                    snprintf(value, size, "...");
+                }
+                else
+                {
+                    PcHostInputName(PC_INPUT_KEYBOARD, gPcConfig.keyBind[bit], key, sizeof(key));
+                    PcHostInputName(PC_INPUT_GAMEPAD, gPcConfig.padBind[bit], pad, sizeof(pad));
+                    snprintf(value, size, "%.12s / %.10s", key, pad);
+                }
+            }
+            break;
     }
 }
 
@@ -446,8 +550,11 @@ static void PcFillRect(uint32_t* dst, int x, int y, int w, int h, uint32_t color
 
 void PcMenuDraw(uint32_t* dst)
 {
-    const int panelW = 200;
-    const int panelH = 36 + 12 * sItemCount;
+    /* Long lists (controls) get tighter lines and a wider panel */
+    const int spacing = sItemCount > 9 ? 9 : 12;
+    const int panelW = sSection == &sSections[PC_MENU_SECTION_CONTROLS] ?
+        (gPcScreenW - 8 < 236 ? gPcScreenW - 8 : 236) : 200;
+    const int panelH = 36 + spacing * sItemCount;
     const int panelX = (gPcScreenW - panelW) / 2;
     const int panelY = (GBA_SCREEN_H - panelH) / 2;
     int i, y;
@@ -476,9 +583,9 @@ void PcMenuDraw(uint32_t* dst)
         return;
     }
 
-    for (i = 0, y = panelY + 22; i < sItemCount; i++, y += 12)
+    for (i = 0, y = panelY + 22; i < sItemCount; i++, y += spacing)
     {
-        char label[32], value[32];
+        char label[32], value[40];
         uint32_t color = i == sSelected ? COLOR_SELECTED : COLOR_TEXT;
 
         PcMenuItemText(sItems[i], label, value, sizeof(label));
@@ -489,9 +596,9 @@ void PcMenuDraw(uint32_t* dst)
 
         if (value[0] != '\0')
         {
-            char shown[40];
+            char shown[48];
 
-            if (i == sSelected)
+            if (i == sSelected && sItems[i] < ITEM_BIND)
                 snprintf(shown, sizeof(shown), "<%s>", value);
             else
                 snprintf(shown, sizeof(shown), "%s", value);
@@ -499,6 +606,13 @@ void PcMenuDraw(uint32_t* dst)
         }
     }
 
-    PcDrawText(dst, panelX + (panelW - PcTextWidth("<> CAMBIAR   ESC: VOLVER")) / 2, panelY + panelH - 12,
-        "<> CAMBIAR   ESC: VOLVER", COLOR_DIM);
+    {
+        const char* hint = "<> CAMBIAR   ESC: VOLVER";
+
+        if (sWaitingBind >= 0)
+            hint = "PULSA TECLA O BOTON   ESC: CANCELAR";
+        else if (sSection == &sSections[PC_MENU_SECTION_CONTROLS])
+            hint = "ACEPTAR: ASIGNAR   ESC: VOLVER";
+        PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - 12, hint, COLOR_DIM);
+    }
 }

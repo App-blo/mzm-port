@@ -230,7 +230,12 @@ static u8 sFileSelectFileOamOffsets[3][2] = {
     }
 };
 
+#ifdef PLATFORM_PC
+// The PC options make the list one longer
+static u16 sOptionsCursorPosition[8][2] = {
+#else // !PLATFORM_PC
 static u16 sOptionsCursorPosition[7][2] = {
+#endif // PLATFORM_PC
     [0] = {
         BLOCK_SIZE * 2 + QUARTER_BLOCK_SIZE,
         BLOCK_SIZE * 2 + QUARTER_BLOCK_SIZE + 8
@@ -258,7 +263,13 @@ static u16 sOptionsCursorPosition[7][2] = {
     [6] = {
         BLOCK_SIZE * 2 + QUARTER_BLOCK_SIZE,
         BLOCK_SIZE * 8 + QUARTER_BLOCK_SIZE + 8
-    }
+    },
+#ifdef PLATFORM_PC
+    [7] = {
+        BLOCK_SIZE * 2 + QUARTER_BLOCK_SIZE,
+        BLOCK_SIZE * 9 + QUARTER_BLOCK_SIZE + 8
+    },
+#endif // PLATFORM_PC
 };
 
 // x_pos, y_pos, idle_id, active_id
@@ -2569,6 +2580,7 @@ static void OptionsSetupTiletable(void)
 #ifdef REGION_EU
     *pOptions++ = OPTION_PC_LANGUAGE;
 #endif // REGION_EU
+    *pOptions++ = OPTION_PC_CONTROLS;
 #endif // PLATFORM_PC
 
     for (i = OPTION_SOUND_TEST; i <= ARRAY_SIZE(FILE_SELECT_DATA.optionsUnlocked); i++)
@@ -2680,6 +2692,7 @@ void PcMenuOpenSection(s32 section);
 #define PC_MENU_SECTION_VIDEO 1
 #define PC_MENU_SECTION_AUDIO 2
 #define PC_MENU_SECTION_LANGUAGE 3
+#define PC_MENU_SECTION_CONTROLS 4
 
 /**
  * Glyphs for the labels of the PC options, in the style of the options font: 7 rows of fill
@@ -2706,6 +2719,7 @@ static const struct OptionsPcGlyph sOptionsPcGlyphs[] = {
     { 'P', 5, { "4444.", "4...4", "4...4", "4444.", "4....", "4....", "4...." } },
     { 'R', 5, { "4444.", "4...4", "4...4", "4444.", "4.4..", "4..4.", "4...4" } },
     { 'S', 5, { "44444", "4....", "4....", "44444", "....4", "....4", "44444" } },
+    { 'T', 5, { "44444", "..4..", "..4..", "..4..", "..4..", "..4..", "..4.." } },
     { 'U', 5, { "4...4", "4...4", "4...4", "4...4", "4...4", "4...4", "44444" } },
     { 'V', 5, { "4...4", "4...4", "4...4", "4...4", "4...4", ".4.4.", "..4.." } },
 };
@@ -2821,6 +2835,17 @@ static const char* const sOptionsPcLanguageLabels[LANGUAGE_COUNT - LANGUAGE_ENGL
 };
 #endif // REGION_EU
 
+// "Controls", in each language (the US version is in English)
+static const char* const sOptionsPcControlsLabels[] = {
+    [LANGUAGE_ENGLISH] = "CONTROLS",
+#ifdef REGION_EU
+    [LANGUAGE_GERMAN] = "STEUERUNG",
+    [LANGUAGE_FRENCH] = "COMMANDES",
+    [LANGUAGE_ITALIAN] = "COMANDI",
+    [LANGUAGE_SPANISH] = "CONTROLES",
+#endif // REGION_EU
+};
+
 /**
  * @brief Draws the labels of the PC options in unused parts of the options text graphics
  *
@@ -2841,6 +2866,14 @@ static void OptionsPcSetupLabels(void)
         else if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_LANGUAGE)
             OptionsPcDrawLabel(sOptionsPcLanguageLabels[gLanguage - LANGUAGE_ENGLISH], 0xB8, i);
 #endif // REGION_EU
+        else if (FILE_SELECT_DATA.optionsUnlocked[i] == OPTION_PC_CONTROLS)
+        {
+            const char* label = "CONTROLS";
+
+            if (gLanguage < (Language)ARRAY_SIZE(sOptionsPcControlsLabels) && sOptionsPcControlsLabels[gLanguage] != NULL)
+                label = sOptionsPcControlsLabels[gLanguage];
+            OptionsPcDrawLabel(label, 0xF8, i);
+        }
     }
 }
 
@@ -2860,7 +2893,8 @@ static u8 OptionsPcSettingsHandler(void)
         SoundPlay(SOUND_OPEN_SUB_MENU);
         sLanguageBefore = gLanguage;
         PcMenuOpenSection(option == OPTION_PC_VIDEO ? PC_MENU_SECTION_VIDEO :
-            option == OPTION_PC_AUDIO ? PC_MENU_SECTION_AUDIO : PC_MENU_SECTION_LANGUAGE);
+            option == OPTION_PC_AUDIO ? PC_MENU_SECTION_AUDIO :
+            option == OPTION_PC_CONTROLS ? PC_MENU_SECTION_CONTROLS : PC_MENU_SECTION_LANGUAGE);
         FILE_SELECT_DATA.subMenuStage++;
         return FALSE;
     }
@@ -3267,6 +3301,10 @@ static struct OptionsSubMenuInfo sOptionsSubMenuInfo[OPTION_COUNT + 1] = {
         .pFunction = OptionsPcSettingsHandler,
         .gameMode = 0
     },
+    [OPTION_PC_CONTROLS] = {
+        .pFunction = OptionsPcSettingsHandler,
+        .gameMode = 0
+    },
 #endif // PLATFORM_PC
     [OPTION_COUNT] = {
         .pFunction = OptionsSubMenu_Empty,
@@ -3287,7 +3325,7 @@ static u8 OptionsHandler(void)
     {
         case 0:
             // Check in bounds/not on a non existant option
-            if (FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected] == 0 || gOptionsOptionSelected < 0 || (u8)gOptionsOptionSelected > 6)
+            if (FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected] == 0 || gOptionsOptionSelected < 0 || (u8)gOptionsOptionSelected >= ARRAY_SIZE(sOptionsCursorPosition))
                 gOptionsOptionSelected = 0;
 
             // Update cursor
@@ -5012,7 +5050,7 @@ static void FileSelectInit(void)
     }
     else
     {
-        if (FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected] && gOptionsOptionSelected > 0 && (u8)gOptionsOptionSelected < 7)
+        if (FILE_SELECT_DATA.optionsUnlocked[gOptionsOptionSelected] && gOptionsOptionSelected > 0 && (u8)gOptionsOptionSelected < ARRAY_SIZE(sOptionsCursorPosition))
         {
             gSubGameMode1 = 10;
             OptionsSoundTestCheckNotAlreadyPlaying();

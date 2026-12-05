@@ -411,21 +411,56 @@ static void PcDrawFrame(const uint32_t* frame)
 
 static uint16_t PcKeyboardKeys(void)
 {
-    const Uint8* state = SDL_GetKeyboardState(NULL);
+    int count;
+    const Uint8* state = SDL_GetKeyboardState(&count);
     uint16_t keys = 0;
+    int i;
 
-    if (state[SDL_SCANCODE_X]) keys |= PC_KEY_A;
-    if (state[SDL_SCANCODE_Z]) keys |= PC_KEY_B;
-    if (state[SDL_SCANCODE_RETURN]) keys |= PC_KEY_START;
-    if (state[SDL_SCANCODE_BACKSPACE]) keys |= PC_KEY_SELECT;
-    if (state[SDL_SCANCODE_RIGHT]) keys |= PC_KEY_RIGHT;
-    if (state[SDL_SCANCODE_LEFT]) keys |= PC_KEY_LEFT;
-    if (state[SDL_SCANCODE_UP]) keys |= PC_KEY_UP;
-    if (state[SDL_SCANCODE_DOWN]) keys |= PC_KEY_DOWN;
-    if (state[SDL_SCANCODE_A]) keys |= PC_KEY_L;
-    if (state[SDL_SCANCODE_S]) keys |= PC_KEY_R;
+    for (i = 0; i < PC_KEY_COUNT; i++)
+    {
+        int code = gPcConfig.keyBind[i];
+
+        if (code > 0 && code < count && state[code])
+            keys |= 1 << i;
+    }
 
     return keys;
+}
+
+void PcHostInputName(int device, int code, char* name, size_t size)
+{
+    static const char* const buttons[SDL_CONTROLLER_BUTTON_MAX] = {
+        [SDL_CONTROLLER_BUTTON_A] = "A",
+        [SDL_CONTROLLER_BUTTON_B] = "B",
+        [SDL_CONTROLLER_BUTTON_X] = "X",
+        [SDL_CONTROLLER_BUTTON_Y] = "Y",
+        [SDL_CONTROLLER_BUTTON_BACK] = "BACK",
+        [SDL_CONTROLLER_BUTTON_GUIDE] = "GUIDE",
+        [SDL_CONTROLLER_BUTTON_START] = "START",
+        [SDL_CONTROLLER_BUTTON_LEFTSTICK] = "LS",
+        [SDL_CONTROLLER_BUTTON_RIGHTSTICK] = "RS",
+        [SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = "LB",
+        [SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = "RB",
+        [SDL_CONTROLLER_BUTTON_DPAD_UP] = "D-ARR",
+        [SDL_CONTROLLER_BUTTON_DPAD_DOWN] = "D-ABA",
+        [SDL_CONTROLLER_BUTTON_DPAD_LEFT] = "D-IZQ",
+        [SDL_CONTROLLER_BUTTON_DPAD_RIGHT] = "D-DER",
+    };
+
+    if (device == PC_INPUT_KEYBOARD)
+    {
+        const char* key = SDL_GetScancodeName((SDL_Scancode)code);
+
+        snprintf(name, size, "%s", key[0] != '\0' ? key : "?");
+    }
+    else if (code == PC_PAD_TRIGGER_LEFT)
+        snprintf(name, size, "LT");
+    else if (code == PC_PAD_TRIGGER_RIGHT)
+        snprintf(name, size, "RT");
+    else if (code >= 0 && code < SDL_CONTROLLER_BUTTON_MAX && buttons[code] != NULL)
+        snprintf(name, size, "%s", buttons[code]);
+    else
+        snprintf(name, size, "BOTON %d", code);
 }
 
 static uint16_t PcPadKeys(void)
@@ -433,25 +468,29 @@ static uint16_t PcPadKeys(void)
     uint16_t keys = 0;
     Sint16 axisX, axisY;
     const Sint16 deadZone = 12000;
+    int i;
 
     if (sController == NULL)
         return 0;
 
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_A)) keys |= PC_KEY_A;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_B)) keys |= PC_KEY_B;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_X)) keys |= PC_KEY_B;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_Y)) keys |= PC_KEY_A;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_START)) keys |= PC_KEY_START;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_BACK)) keys |= PC_KEY_SELECT;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) keys |= PC_KEY_L;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) keys |= PC_KEY_R;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_DPAD_UP)) keys |= PC_KEY_UP;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) keys |= PC_KEY_DOWN;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) keys |= PC_KEY_LEFT;
-    if (SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) keys |= PC_KEY_RIGHT;
+    for (i = 0; i < PC_KEY_COUNT; i++)
+    {
+        int code = gPcConfig.padBind[i];
+        int pressed;
 
-    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) keys |= PC_KEY_L;
-    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) keys |= PC_KEY_R;
+        if (code == PC_PAD_TRIGGER_LEFT)
+            pressed = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000;
+        else if (code == PC_PAD_TRIGGER_RIGHT)
+            pressed = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000;
+        else
+            pressed = code >= 0 && code < SDL_CONTROLLER_BUTTON_MAX &&
+                SDL_GameControllerGetButton(sController, (SDL_GameControllerButton)code);
+
+        if (pressed)
+            keys |= 1 << i;
+    }
+
+    /* The left stick always moves too */
 
     axisX = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTX);
     axisY = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTY);
@@ -539,6 +578,18 @@ static void PcPollEvents(void)
                 break;
 
             case SDL_KEYDOWN:
+                /* Assigning a control: the next key (Esc cancels, the menu keys stay) */
+                if (PcMenuIsWaitingBind())
+                {
+                    if (event.key.repeat)
+                        break;
+                    if (event.key.keysym.sym == SDLK_ESCAPE)
+                        PcMenuBind(PC_INPUT_KEYBOARD, -1);
+                    else if (event.key.keysym.sym != SDLK_F1 && event.key.keysym.sym != SDLK_F11 &&
+                        event.key.keysym.sym != SDLK_TAB)
+                        PcMenuBind(PC_INPUT_KEYBOARD, event.key.keysym.scancode);
+                    break;
+                }
                 if (event.key.keysym.sym == SDLK_F11 ||
                     (event.key.keysym.sym == SDLK_RETURN && (event.key.keysym.mod & KMOD_ALT)))
                 {
@@ -556,7 +607,27 @@ static void PcPollEvents(void)
                 }
                 break;
 
+            case SDL_CONTROLLERAXISMOTION:
+                /* Assigning a control: a trigger pulled */
+                if (PcMenuIsWaitingBind() && event.caxis.value > 16000)
+                {
+                    if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT)
+                        PcMenuBind(PC_INPUT_GAMEPAD, PC_PAD_TRIGGER_LEFT);
+                    else if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+                        PcMenuBind(PC_INPUT_GAMEPAD, PC_PAD_TRIGGER_RIGHT);
+                }
+                break;
+
             case SDL_CONTROLLERBUTTONDOWN:
+                /* Assigning a control: the next button (Guide cancels, it opens the menu) */
+                if (PcMenuIsWaitingBind())
+                {
+                    if (event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE)
+                        PcMenuBind(PC_INPUT_GAMEPAD, -1);
+                    else if (event.cbutton.button != SDL_CONTROLLER_BUTTON_LEFTSTICK)
+                        PcMenuBind(PC_INPUT_GAMEPAD, event.cbutton.button);
+                    break;
+                }
                 if (PcMenuIsOpen())
                     PcMenuButton(event.cbutton.button);
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE ||
