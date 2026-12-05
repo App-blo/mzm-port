@@ -15,9 +15,19 @@
 #include <string.h>
 #include "pc_rando.h"
 
+/* Whether the hint statues stand (MZMR's "Chozo Statue Hints"): then their passages start closed */
+static int sHintStatues;
+
+void PcRandoSetHintStatues(int standing)
+{
+    sHintStatues = standing != 0;
+}
+
 /* Settings of the logic (no tricks): the unknown items work as soon as they are collected */
 static int PcRandoSettingValue(int key)
 {
+    if (key == PC_RANDO_KEY_SETTING_CHOZO_STATUE_HINTS)
+        return sHintStatues;
     return key == PC_RANDO_KEY_SETTING_OBTAIN_UNKNOWN_ITEMS;
 }
 

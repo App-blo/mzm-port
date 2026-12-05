@@ -105,6 +105,8 @@ extern const uint16_t gPcRandoFinishNode;
  * Places the items of a seed: placement[location] = item. Returns 1 on success.
  * The same seed and pool always give the same placement.
  */
+/* The logic of the next generations: whether the hint statues stand (default: seated) */
+void PcRandoSetHintStatues(int standing);
 int PcRandoGenerate(uint32_t seed, int pool, uint8_t placement[PC_RANDO_LOCATION_COUNT]);
 
 /* Whether the game can be finished with a placement (used to check the generator) */

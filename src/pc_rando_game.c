@@ -119,6 +119,7 @@ void PcRandoOnNewFile(void)
     gPcRandoGame.pool = PcRandoChoosePool();
     gPcRandoGame.hints = PcRandoChooseHints() != 0;
     gPcRandoGame.seed = PcRandoChooseSeed();
+    PcRandoSetHintStatues(gPcRandoGame.hints);
     PcRandoGenerate(gPcRandoGame.seed, gPcRandoGame.pool, gPcRandoGame.placement);
     PcRandoTestOverride(gPcRandoGame.placement);
     PcRandoPrintSpoiler(gPcRandoGame.seed, gPcRandoGame.pool, gPcRandoGame.placement);
