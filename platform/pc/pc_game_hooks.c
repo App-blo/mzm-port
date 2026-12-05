@@ -172,6 +172,17 @@ void PcGameTestPosition(void)
     if (sDone || gSubGameMode1 != SUB_GAME_MODE_PLAYING || !xy || sscanf(xy, "%u,%u", &x, &y) != 2)
         return;
     sDone = 1;
+    /* The items again: a random game sets the equipment after PcGameTestStart */
+    {
+        const char* items = getenv("MZM_START_ITEMS");
+        unsigned beams, misc;
+
+        if (items && sscanf(items, "%x,%x", &beams, &misc) == 2)
+        {
+            gEquipment.beamBombs = gEquipment.beamBombsActivation = beams;
+            gEquipment.suitMisc = gEquipment.suitMiscActivation = misc;
+        }
+    }
     gSamusData.xPosition = x * BLOCK_SIZE + HALF_BLOCK_SIZE;
     gSamusData.yPosition = y * BLOCK_SIZE + BLOCK_SIZE - 1;
 }

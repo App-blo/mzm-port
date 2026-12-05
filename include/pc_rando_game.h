@@ -37,6 +37,8 @@ void PcRandoUpdate(void);
  * message. Returns -1 when the vanilla code should handle it (a tank, or not random).
  */
 s32 PcRandoBlockPickup(u16 xPosition, u16 yPosition);
+// BG1 value of a hidden tank block once revealed: the ability's graphics if it hides one
+u16 PcRandoRevealedBlock(u16 xPosition, u16 yPosition, u16 value);
 
 /*
  * The item of the room's item sprite (chozo statue, morph ball, charge beam, power grip):
@@ -54,6 +56,8 @@ s32 PcRandoDrawStatueItem(u8 gfxSlot, u8 paletteRow, u8 frameCount);
 
 // Whether the unknown items (plasma beam, space jump, gravity suit) work before the fully powered suit
 boolu8 PcRandoUnknownItemsUsable(void);
+// Whether the hint statues are already seated: random games without the original hints (as MZMR)
+boolu8 PcRandoHintStatuesSeated(void);
 
 #endif // PLATFORM_PC
 

@@ -10,6 +10,9 @@
 #include "constants/block.h"
 #include "constants/clipdata.h"
 #include "constants/samus.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 
 #include "structs/bg_clip.h"
 #include "structs/clipdata.h"
@@ -171,7 +174,13 @@ u32 BlockCheckCcaa(struct ClipdataBlockData* pClipBlock)
                 destroy = sTankBehaviors[BEHAVIOR_TO_TANK(pClipBlock->behavior)].revealedClipdata;
                 if (destroy != CLIPDATA_AIR)
                 {
+#ifdef PLATFORM_PC
+                    // Randomizer: the block may hide an ability
+                    BgClipSetBg1BlockValue(PcRandoRevealedBlock(pClipBlock->xPosition, pClipBlock->yPosition, destroy),
+                        pClipBlock->yPosition, pClipBlock->xPosition);
+#else // !PLATFORM_PC
                     BgClipSetBg1BlockValue(destroy, pClipBlock->yPosition, pClipBlock->xPosition);
+#endif // PLATFORM_PC
                     BgClipSetClipdataBlockValue(destroy, pClipBlock->yPosition, pClipBlock->xPosition);
                     result = TRUE;
                 }

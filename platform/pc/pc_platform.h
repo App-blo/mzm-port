@@ -158,6 +158,7 @@ struct PcConfig {
     int suspend;          /* 1 = closing during gameplay saves a suspend point */
     int randoSeed;        /* Randomizer: seed of new random games, 0 = a new one each time */
     int randoPool;        /* Randomizer: what is shuffled (enum PcRandoPool) */
+    int randoHints;       /* Randomizer: 0 = hint statues already seated (as MZMR), 1 = standing, original hints */
     /* Controls, indexed by GBA key bit (PC_KEY_*): keyboard scancode and gamepad input (PC_PAD_*) */
     int keyBind[PC_KEY_COUNT];
     int padBind[PC_KEY_COUNT];

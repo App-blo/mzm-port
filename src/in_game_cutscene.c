@@ -27,6 +27,9 @@
 #include "structs/room.h"
 #include "structs/bg_clip.h"
 #include "structs/text.h"
+#ifdef PLATFORM_PC
+#include "pc_rando_game.h"
+#endif // PLATFORM_PC
 
 /**
  * @brief 5f8f4 | 464 | Handles the samus close up cutscene
@@ -885,6 +888,11 @@ u32 InGameCutsceneTryQueue(InGameCutsceneScene cutscene)
             break;
 
         case IGC_LONG_BEAM_HINT:
+#ifdef PLATFORM_PC
+            // Randomizer: the hint statue is already seated, the passage it reveals already shows
+            if (PcRandoHintStatuesSeated())
+                break;
+#endif // PLATFORM_PC
             if (gCurrentRoom == 2)
                 queued = TRUE;
             break;

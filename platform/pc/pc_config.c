@@ -56,6 +56,7 @@ static const struct PcConfigKey sKeys[] = {
     { "suspend", &gPcConfig.suspend, 0, 1 },
     { "rando_seed", &gPcConfig.randoSeed, 0, 999999999 },
     { "rando_pool", &gPcConfig.randoPool, 0, 3 },
+    { "rando_hints", &gPcConfig.randoHints, 0, 1 },
     { "key_a", &gPcConfig.keyBind[0], 0, 511 },
     { "key_b", &gPcConfig.keyBind[1], 0, 511 },
     { "key_select", &gPcConfig.keyBind[2], 0, 511 },
@@ -192,4 +193,10 @@ uint32_t PcRandoFreshSeed(void)
 int32_t PcRandoChoosePool(void)
 {
     return gPcConfig.randoPool;
+}
+
+/* Randomizer: whether a new random game keeps the hint statues standing */
+int32_t PcRandoChooseHints(void)
+{
+    return gPcConfig.randoHints;
 }

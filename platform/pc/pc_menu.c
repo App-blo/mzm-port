@@ -139,6 +139,7 @@ enum PcMenuItem {
     ITEM_RANDOMIZER,
     ITEM_RANDO_SEED,
     ITEM_RANDO_POOL,
+    ITEM_RANDO_HINTS,
     ITEM_RANDO_CURRENT,
     ITEM_RANDO_START,
     ITEM_COUNT,
@@ -166,10 +167,10 @@ static const int sItemsControls[] = {
 };
 
 static const int sItemsRandomizer[] = {
-    ITEM_RANDO_SEED, ITEM_RANDO_POOL, ITEM_RANDO_CURRENT, ITEM_BACK,
+    ITEM_RANDO_SEED, ITEM_RANDO_POOL, ITEM_RANDO_HINTS, ITEM_RANDO_CURRENT, ITEM_BACK,
 };
 static const int sItemsRandomizerStart[] = {
-    ITEM_RANDO_SEED, ITEM_RANDO_POOL, ITEM_RANDO_START, ITEM_BACK,
+    ITEM_RANDO_SEED, ITEM_RANDO_POOL, ITEM_RANDO_HINTS, ITEM_RANDO_START, ITEM_BACK,
 };
 
 /* Names of the GBA keys, by bit */
@@ -432,6 +433,10 @@ static void PcMenuChange(int delta)
             gPcConfig.randoPool = (gPcConfig.randoPool + delta + RANDO_POOL_COUNT) % RANDO_POOL_COUNT;
             return;
 
+        case ITEM_RANDO_HINTS:
+            gPcConfig.randoHints = !gPcConfig.randoHints;
+            return;
+
         case ITEM_VOLUME:
             gPcConfig.volume += delta * 10;
             if (gPcConfig.volume < 0)
@@ -634,6 +639,11 @@ static void PcMenuItemText(int item, char* label, char* value, size_t size)
         case ITEM_RANDO_POOL:
             snprintf(label, size, "MEZCLA");
             snprintf(value, size, "%s", sRandoPoolNames[gPcConfig.randoPool % RANDO_POOL_COUNT]);
+            break;
+
+        case ITEM_RANDO_HINTS:
+            snprintf(label, size, "ESTATUAS DE PISTAS");
+            snprintf(value, size, "%s", gPcConfig.randoHints ? "DE PIE" : "SENTADAS");
             break;
 
         case ITEM_RANDO_CURRENT:

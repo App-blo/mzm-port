@@ -178,9 +178,6 @@ static int PcRandoLocationAccepts(int location, int item, int pool)
     /* Abilities and tanks keep to their own kind of places */
     if (pool != PC_RANDO_POOL_ALL)
         return PC_RANDO_ITEM_IS_TANK(loc->item) == PC_RANDO_ITEM_IS_TANK(item);
-    /* A block hiding a tank only reveals a tank */
-    if (loc->hidden)
-        return PC_RANDO_ITEM_IS_TANK(item);
     return 1;
 }
 

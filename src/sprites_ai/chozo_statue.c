@@ -266,6 +266,19 @@ ChozoStatueBehavior ChozoStatueGetBehavior(PrimarySprite spriteId)
             if (PcRandoTakenHere() >= 0)
                 return behavior + PcRandoTakenHere();
             break;
+
+        case PSPRITE_CHOZO_STATUE_LONG_HINT:
+        case PSPRITE_CHOZO_STATUE_ICE_HINT:
+        case PSPRITE_CHOZO_STATUE_WAVE_HINT:
+        case PSPRITE_CHOZO_STATUE_BOMB_HINT:
+        case PSPRITE_CHOZO_STATUE_SPEEDBOOSTER_HINT:
+        case PSPRITE_CHOZO_STATUE_HIGH_JUMP_HINT:
+        case PSPRITE_CHOZO_STATUE_SCREW_HINT:
+        case PSPRITE_CHOZO_STATUE_VARIA_HINT:
+            // Their hints would show where the items were in the original game
+            if (PcRandoHintStatuesSeated())
+                return CHOZO_STATUE_BEHAVIOR_HINT_TAKEN;
+            break;
     }
 #endif // PLATFORM_PC
 

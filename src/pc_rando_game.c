@@ -34,6 +34,7 @@
 // Platform layer (platform/pc/pc_config.c): the settings of new random games
 u32 PcRandoChooseSeed(void);
 s32 PcRandoChoosePool(void);
+s32 PcRandoChooseHints(void);
 
 // src/pc_rando_gfx.c
 extern const u8 sPcRandoAbilityBlockGfx[PC_RANDO_ITEM_COUNT - PC_RANDO_ITEM_LONG][3][128];
@@ -44,6 +45,7 @@ extern const u8 sPcRandoAbilityBlockGfx[PC_RANDO_ITEM_COUNT - PC_RANDO_ITEM_LONG
 struct PcRandoGame {
     boolu8 active;
     u8 pool;
+    boolu8 hints; // The hint statues stand and give the original game's hints
     u32 seed;
     u8 placement[PC_RANDO_LOCATION_COUNT];
     // Locations of item sprites already taken (tank blocks are tracked by the game)
@@ -64,6 +66,7 @@ struct PcRandoBlock {
     u16 xPosition;
     u16 yPosition;
     u8 location;
+    s8 slot; // Hidden block with an ability: slot drawing it once revealed, else -1
 };
 
 static struct PcRandoBlock sPcRandoBlocks[8];
@@ -83,6 +86,11 @@ boolu8 PcRandoIsActive(void)
 u32 PcRandoSeed(void)
 {
     return gPcRandoGame.seed;
+}
+
+boolu8 PcRandoHintStatuesSeated(void)
+{
+    return gPcRandoGame.active && !gPcRandoGame.hints;
 }
 
 boolu8 PcRandoUnknownItemsUsable(void)
@@ -109,6 +117,7 @@ void PcRandoOnNewFile(void)
     sPcRandoRequested = FALSE;
     gPcRandoGame.active = TRUE;
     gPcRandoGame.pool = PcRandoChoosePool();
+    gPcRandoGame.hints = PcRandoChooseHints() != 0;
     gPcRandoGame.seed = PcRandoChooseSeed();
     PcRandoGenerate(gPcRandoGame.seed, gPcRandoGame.pool, gPcRandoGame.placement);
     PcRandoTestOverride(gPcRandoGame.placement);
@@ -117,7 +126,7 @@ void PcRandoOnNewFile(void)
 
 /*
  * Layout in the free space of the save file:
- * 'R', version, pool, seed (4 bytes, little endian), placement, collected
+ * 'R', version, pool (bit 7: hint statues standing), seed (4 bytes, little endian), placement, collected
  */
 void PcRandoWriteSave(u8* pData)
 {
@@ -131,7 +140,7 @@ void PcRandoWriteSave(u8* pData)
 
     *pData++ = PC_RANDO_SAVE_MAGIC;
     *pData++ = PC_RANDO_SAVE_VERSION;
-    *pData++ = gPcRandoGame.pool;
+    *pData++ = gPcRandoGame.pool | (gPcRandoGame.hints ? 0x80 : 0);
     for (i = 0; i < 4; i++)
         *pData++ = gPcRandoGame.seed >> (i * 8);
     for (i = 0; i < PC_RANDO_LOCATION_COUNT; i++)
@@ -152,7 +161,8 @@ void PcRandoReadSave(const u8* pData)
 
     pData += 2;
     gPcRandoGame.active = TRUE;
-    gPcRandoGame.pool = *pData++;
+    gPcRandoGame.hints = (*pData & 0x80) != 0;
+    gPcRandoGame.pool = *pData++ & 0x7F;
     for (i = 0; i < 4; i++)
         gPcRandoGame.seed |= (u32)*pData++ << (i * 8);
     for (i = 0; i < PC_RANDO_LOCATION_COUNT; i++)
@@ -607,6 +617,7 @@ void PcRandoRoomLoad(void)
             sPcRandoBlocks[sPcRandoBlockCount].xPosition = x;
             sPcRandoBlocks[sPcRandoBlockCount].yPosition = y;
             sPcRandoBlocks[sPcRandoBlockCount].location = location;
+            sPcRandoBlocks[sPcRandoBlockCount].slot = -1;
             sPcRandoBlockCount++;
 
             // 0 = hidden, 1 = visible, 2 = underwater
@@ -637,11 +648,35 @@ void PcRandoRoomLoad(void)
                 u16 value = CLIPDATA_TILEMAP_FLAG | (kind == 2 ? CLIPDATA_TILEMAP_UNDERWATER_ENERGY_TANK :
                     CLIPDATA_TILEMAP_ENERGY_TANK);
 
+                if (kind == 0)
+                {
+                    // Stays hidden as an energy tank block; PcRandoRevealedBlock draws the ability
+                    gBgPointersAndDimensions.pClipDecomp[position] = CLIPDATA_HIDDEN_ENERGY_TANK;
+                    sPcRandoBlocks[sPcRandoBlockCount - 1].slot = slot;
+                    continue;
+                }
+
                 gBgPointersAndDimensions.pClipDecomp[position] = value;
                 gBgPointersAndDimensions.backgrounds[1].pDecomp[position] = slot >= 0 ? PC_RANDO_SLOT_BLOCK(slot) : value;
             }
         }
     }
+}
+
+u16 PcRandoRevealedBlock(u16 xPosition, u16 yPosition, u16 value)
+{
+    s32 i;
+
+    if (!gPcRandoGame.active)
+        return value;
+
+    for (i = 0; i < sPcRandoBlockCount; i++)
+    {
+        if (sPcRandoBlocks[i].xPosition == xPosition && sPcRandoBlocks[i].yPosition == yPosition)
+            return sPcRandoBlocks[i].slot >= 0 ? PC_RANDO_SLOT_BLOCK(sPcRandoBlocks[i].slot) : value;
+    }
+
+    return value;
 }
 
 s32 PcRandoBlockPickup(u16 xPosition, u16 yPosition)
