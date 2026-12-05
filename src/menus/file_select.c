@@ -2755,28 +2755,17 @@ static void OptionsPcDrawLabel(const char* text, u16 firstTile, u8 row)
         if (pGlyph == NULL)
             continue;
 
-        // Dark outline, like the game's labels: one pixel around the letter, with the inside of
-        // each row (between its leftmost and rightmost filled pixels) dark too
+        // Dark outline, like the game's labels: one pixel around every filled pixel, so wide
+        // gaps inside the letters (U, O...) stay open in the middle
         for (gy = 0; gy < 7; gy++)
         {
-            s32 left = -1;
-            s32 right = -1;
             s32 dx, dy;
 
             for (gx = 0; gx < pGlyph->width; gx++)
             {
-                if (pGlyph->rows[gy][gx] == '4')
-                {
-                    if (left < 0)
-                        left = gx;
-                    right = gx;
-                }
-            }
-            if (left < 0)
-                continue;
+                if (pGlyph->rows[gy][gx] != '4')
+                    continue;
 
-            for (gx = left; gx <= right; gx++)
-            {
                 for (dy = -1; dy <= 1; dy++)
                 {
                     for (dx = -1; dx <= 1; dx++)
