@@ -1,4 +1,69 @@
-# Metroid - Zero Mission Decomp
+# Metroid - Zero Mission: PC and 3DS ports
+
+Native ports of [the Metroid - Zero Mission decompilation](https://github.com/metroidret/mzm)
+(by YohannDR and the metroidret contributors): the game's own C code, built for PC (Windows /
+Linux, SDL2) and for the Nintendo 3DS (it runs at full speed on an Old 3DS / 2DS). The GBA
+hardware the game talks to (video, sound, DMA, BIOS) is emulated by a platform layer.
+
+**No game data is included.** The graphics, sound and text are extracted from your own ROM of
+the game at build time.
+
+## Features
+
+- Widescreen gameplay (the room shows past the GBA screen's edges, the HUD stays in place)
+- European version with its five languages, chosen in the options
+- Options menu: screen size, display filters, remappable controls, volume
+- Suspend point on exit, battery saves in a `.sav` file
+- Item randomizer, with the item logic of [MZMR](https://github.com/biosp4rk/mzmr)
+- 3DS: the GBA layers composed by the GPU, the audio mixed on the second core
+
+## Layout
+
+- `platform/pc/`: the platform layer both ports share (PPU, sound, DMA, BIOS, main loop,
+  options, randomizer) and the SDL2 host of the PC port
+- `platform/3ds/`: the 3DS host (ctrulib, citro3d): GPU compositor, input, sound, log
+
+## Building
+
+Inside WSL or Linux, from the repository root. First extract the European ROM's data:
+
+```
+cp <your eu rom> mzm_eu_baserom.gba
+python3 tools/extractor.py -r eu --root build/eu
+```
+
+PC (Linux build needs SDL2 development files; `TARGET=win32` needs mingw and the SDL2 mingw
+development package in `platform/pc/sdl2/`):
+
+```
+make -f platform/pc/Makefile -j
+make -f platform/pc/Makefile TARGET=win32 -j
+```
+
+3DS (devkitARM with libctru and citro3d; `makerom` and `bannertool` for the CIA):
+
+```
+make -f platform/3ds/Makefile -j    # mzm.3dsx
+make -f platform/3ds/Makefile cia   # mzm.cia
+```
+
+See the top of each Makefile for the details.
+
+## Credits
+
+- The decompilation: [metroidret/mzm](https://github.com/metroidret/mzm), MIT license
+  (`LICENSE`).
+- The randomizer's item logic and graphics: [MZMR](https://github.com/biosp4rk/mzmr) by
+  biospark, item placement logic by Dragonfangs, MIT license
+  (`platform/pc/MZMR_LICENSE.txt`).
+- Ideas for the 3DS port from [emerald-3ds](https://github.com/ZallaxDev/emerald-3ds) and
+  [sh23ds](https://github.com/ankushKun/sh23ds).
+
+Metroid is a trademark of Nintendo. This project is not affiliated with Nintendo.
+
+---
+
+## The decompilation (original README)
 
 This is a work in progress decompilation of Metroid - Zero Mission.
 
