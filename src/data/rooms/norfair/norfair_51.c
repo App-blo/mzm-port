@@ -1,0 +1,23 @@
+#include "data/rooms/norfair_rooms_data.h"
+#include "macros.h"
+
+const u8 sNorfair_51_Clipdata[32] = {
+    #include "extracted/data/rooms/norfair/norfair_51_clipdata.gfx.inc"
+};
+
+const u8 sNorfair_51_Bg2[505] = {
+    #include "extracted/data/rooms/norfair/norfair_51_bg2.gfx.inc"
+};
+
+const u8 sNorfair_51_Bg1[] = {
+    #include "extracted/data/rooms/norfair/norfair_51_bg1.gfx.inc"
+};
+
+const struct SpriteSpawn sNorfair_51_SpriteLayer0[1] = {
+    SPRITE_SPAWN_TERMINATOR
+};
+
+const u8 sNorfair_51_Bg0[270] = {
+    #include "extracted/data/rooms/norfair/norfair_51_bg0.gfx.inc"
+};
+

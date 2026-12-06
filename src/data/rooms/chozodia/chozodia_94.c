@@ -1,0 +1,23 @@
+#include "data/rooms/chozodia_rooms_data.h"
+#include "macros.h"
+
+const u8 sChozodia_94_Clipdata[95] = {
+    #include "extracted/data/rooms/chozodia/chozodia_94_clipdata.gfx.inc"
+};
+
+const u8 sChozodia_94_Bg2[58] = {
+    #include "extracted/data/rooms/chozodia/chozodia_94_bg2.gfx.inc"
+};
+
+const u8 sChozodia_94_Bg1[284] = {
+    #include "extracted/data/rooms/chozodia/chozodia_94_bg1.gfx.inc"
+};
+
+const struct SpriteSpawn sChozodia_94_SpriteLayer0[1] = {
+    SPRITE_SPAWN_TERMINATOR
+};
+
+const u8 sChozodia_94_Bg0[60] = {
+    #include "extracted/data/rooms/chozodia/chozodia_94_bg0.gfx.inc"
+};
+
