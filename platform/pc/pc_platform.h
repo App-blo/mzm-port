@@ -371,6 +371,12 @@ const char* PcHostBaseDir(void);
 uint16_t PcHostPresent(const PcPixel* frame);
 /* Queues interleaved stereo 16-bit samples at 48 kHz */
 void PcHostQueueAudio(const int16_t* samples, int frames);
+#ifdef PC_HOST_3DS
+/* Runs the mix of a frame on the audio thread (core 1), or right here if there is none */
+void PcHostAudioStart(void (*mix)(void));
+/* Waits until the mix PcHostAudioStart started is done */
+void PcHostAudioWait(void);
+#endif
 int PcHostShouldQuit(void);
 void PcHostShutdown(void);
 

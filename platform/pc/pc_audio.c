@@ -54,6 +54,7 @@ static struct PcPsgChannel sPsg[4];
 /* Channel 1 sweep */
 static int sSweepFreq;
 static double sSweepTimer;
+static int sSweepWritten;
 
 /* Channel 4 noise */
 static uint16_t sLfsr = 0x7FFF;
@@ -72,9 +73,27 @@ static const uint8_t sDutyTable[4][8] = {
     { 0, 1, 1, 1, 1, 1, 1, 0 },
 };
 
-static uint16_t PcIoRead8(uint32_t offset)
+/*
+ * The sound registers (and wave RAM) as the game left them at the end of the frame. The mix
+ * reads only this copy, so on the 3DS it can run on the other core while the game goes on.
+ */
+#define SND_FIRST IO_SOUND1CNT_L
+#define SND_SIZE  0x40
+static uint8_t sSnd[SND_SIZE] __attribute__((aligned(4)));
+
+static uint16_t SndRead8(uint32_t offset)
 {
-    return gPcIo[offset];
+    return sSnd[offset - SND_FIRST];
+}
+
+static uint16_t SndRead16(uint32_t offset)
+{
+    return *(uint16_t*)(sSnd + offset - SND_FIRST);
+}
+
+static void SndWrite16(uint32_t offset, uint16_t value)
+{
+    *(uint16_t*)(sSnd + offset - SND_FIRST) = value;
 }
 
 static void PcEnvelopeStart(struct PcEnvelope* env, uint16_t reg)
@@ -112,49 +131,49 @@ static void PcPsgReadRegisters(void)
     uint16_t reg;
 
     /* Channel 1: square with sweep */
-    reg = PcIoRead16(IO_SOUND1CNT_X);
+    reg = SndRead16(IO_SOUND1CNT_X);
     sPsg[0].frequency = PcSquareFrequency(reg);
     sPsg[0].useLength = (reg >> 14) & 1;
     if (reg & 0x8000)
     {
-        uint16_t cntH = PcIoRead16(IO_SOUND1CNT_H);
+        uint16_t cntH = SndRead16(IO_SOUND1CNT_H);
 
         sPsg[0].enabled = 1;
         sPsg[0].lengthLeft = (64 - (cntH & 0x3F)) / 256.0;
         PcEnvelopeStart(&sPsg[0].envelope, cntH);
         sSweepFreq = reg & 0x7FF;
         sSweepTimer = 0;
-        PcIoWrite16(IO_SOUND1CNT_X, reg & 0x7FFF);
+        SndWrite16(IO_SOUND1CNT_X, reg & 0x7FFF);
     }
 
     /* Channel 2: square */
-    reg = PcIoRead16(IO_SOUND2CNT_H);
+    reg = SndRead16(IO_SOUND2CNT_H);
     sPsg[1].frequency = PcSquareFrequency(reg);
     sPsg[1].useLength = (reg >> 14) & 1;
     if (reg & 0x8000)
     {
-        uint16_t cntL = PcIoRead16(IO_SOUND2CNT_L);
+        uint16_t cntL = SndRead16(IO_SOUND2CNT_L);
 
         sPsg[1].enabled = 1;
         sPsg[1].lengthLeft = (64 - (cntL & 0x3F)) / 256.0;
         PcEnvelopeStart(&sPsg[1].envelope, cntL);
-        PcIoWrite16(IO_SOUND2CNT_H, reg & 0x7FFF);
+        SndWrite16(IO_SOUND2CNT_H, reg & 0x7FFF);
     }
 
     /* Channel 3: wave, 32 4-bit samples per period */
-    reg = PcIoRead16(IO_SOUND3CNT_X);
+    reg = SndRead16(IO_SOUND3CNT_X);
     sPsg[2].frequency = 2097152.0 / (2048 - (reg & 0x7FF)) / 32.0;
     sPsg[2].useLength = (reg >> 14) & 1;
     if (reg & 0x8000)
     {
         sPsg[2].enabled = 1;
-        sPsg[2].lengthLeft = (256 - (PcIoRead16(IO_SOUND3CNT_H) & 0xFF)) / 256.0;
+        sPsg[2].lengthLeft = (256 - (SndRead16(IO_SOUND3CNT_H) & 0xFF)) / 256.0;
         sPsg[2].phase = 0;
-        PcIoWrite16(IO_SOUND3CNT_X, reg & 0x7FFF);
+        SndWrite16(IO_SOUND3CNT_X, reg & 0x7FFF);
     }
 
     /* Channel 4: noise */
-    reg = PcIoRead16(IO_SOUND4CNT_H);
+    reg = SndRead16(IO_SOUND4CNT_H);
     {
         double ratio = (reg & 7) ? (reg & 7) : 0.5;
         int shift = (reg >> 4) & 0xF;
@@ -164,20 +183,20 @@ static void PcPsgReadRegisters(void)
     sPsg[3].useLength = (reg >> 14) & 1;
     if (reg & 0x8000)
     {
-        uint16_t cntL = PcIoRead16(IO_SOUND4CNT_L);
+        uint16_t cntL = SndRead16(IO_SOUND4CNT_L);
 
         sPsg[3].enabled = 1;
         sPsg[3].lengthLeft = (64 - (cntL & 0x3F)) / 256.0;
         PcEnvelopeStart(&sPsg[3].envelope, cntL);
         sLfsr = (reg & 8) ? 0x7F : 0x7FFF;
-        PcIoWrite16(IO_SOUND4CNT_H, reg & 0x7FFF);
+        SndWrite16(IO_SOUND4CNT_H, reg & 0x7FFF);
     }
 }
 
 static void PcPsgTimers(double dt)
 {
     int i;
-    uint16_t sweep = PcIoRead16(IO_SOUND1CNT_L);
+    uint16_t sweep = SndRead16(IO_SOUND1CNT_L);
     int sweepTime = (sweep >> 4) & 7;
 
     for (i = 0; i < 4; i++)
@@ -218,7 +237,8 @@ static void PcPsgTimers(double dt)
             }
             if (sSweepFreq < 0)
                 sSweepFreq = 0;
-            PcIoWrite16(IO_SOUND1CNT_X, (PcIoRead16(IO_SOUND1CNT_X) & 0xF800) | sSweepFreq);
+            SndWrite16(IO_SOUND1CNT_X, (SndRead16(IO_SOUND1CNT_X) & 0xF800) | sSweepFreq);
+            sSweepWritten = 1;
             sPsg[0].frequency = PcSquareFrequency((uint16_t)sSweepFreq);
         }
     }
@@ -235,7 +255,7 @@ static int PcPsgSample(int index, double dt)
 
     if (index <= 1)
     {
-        uint16_t duty = PcIoRead16(index == 0 ? IO_SOUND1CNT_H : IO_SOUND2CNT_L) >> 6 & 3;
+        uint16_t duty = SndRead16(index == 0 ? IO_SOUND1CNT_H : IO_SOUND2CNT_L) >> 6 & 3;
         int high = sDutyTable[duty][(int)(ch->phase * 8) & 7];
 
         value = high ? ch->envelope.volume : -ch->envelope.volume;
@@ -244,15 +264,15 @@ static int PcPsgSample(int index, double dt)
     }
     else if (index == 2)
     {
-        uint16_t cntL = PcIoRead16(IO_SOUND3CNT_L);
-        uint16_t cntH = PcIoRead16(IO_SOUND3CNT_H);
+        uint16_t cntL = SndRead16(IO_SOUND3CNT_L);
+        uint16_t cntH = SndRead16(IO_SOUND3CNT_H);
         int position = (int)(ch->phase * 32) & 31;
         int sample;
 
         if (!(cntL & 0x80))
             return 0;
 
-        sample = gPcIo[IO_WAVE_RAM + position / 2];
+        sample = sSnd[IO_WAVE_RAM - SND_FIRST + position / 2];
         sample = (position & 1) ? (sample & 0xF) : (sample >> 4);
         sample = sample * 2 - 15;
 
@@ -274,7 +294,7 @@ static int PcPsgSample(int index, double dt)
     }
     else
     {
-        int narrow = (PcIoRead16(IO_SOUND4CNT_H) >> 3) & 1;
+        int narrow = (SndRead16(IO_SOUND4CNT_H) >> 3) & 1;
 
         /* Clock the LFSR as many times as the noise frequency asks for */
         ch->phase += ch->frequency * dt;
@@ -293,21 +313,61 @@ static int PcPsgSample(int index, double dt)
     return value;
 }
 
-void PcAudioFrame(void)
+static int sFifoCount;
+static int sOutputFrames;
+/* SOUND1CNT_X as the snapshot left it, to tell whether the game wrote it since */
+static uint16_t sSnapCnt1X;
+
+static const uint32_t sRestartRegs[4] = { IO_SOUND1CNT_X, IO_SOUND2CNT_H, IO_SOUND3CNT_X, IO_SOUND4CNT_H };
+
+/* Game side of a frame: runs the game's FIFO code and copies the registers for the mix */
+static void PcAudioCollect(void)
 {
-    uint16_t soundCntL = PcIoRead16(IO_SOUNDCNT_L);
-    uint16_t soundCntH = PcIoRead16(IO_SOUNDCNT_H);
-    int masterOn = PcIoRead8(IO_SOUNDCNT_X) & 0x80;
-    int fifoCount = PcSoundFetchFrame(sFifoA, sFifoB, MAX_FIFO_SAMPLES);
+    int i;
+
+    /* The sweep moved channel 1's frequency: the register shows it, unless the game wrote it */
+    if (sSweepWritten)
+    {
+        sSweepWritten = 0;
+        if (PcIoRead16(IO_SOUND1CNT_X) == sSnapCnt1X)
+            PcIoWrite16(IO_SOUND1CNT_X, (sSnapCnt1X & 0xF800) | (SndRead16(IO_SOUND1CNT_X) & 0x7FF));
+    }
+
+    sFifoCount = PcSoundFetchFrame(sFifoA, sFifoB, MAX_FIFO_SAMPLES);
+    memcpy(sSnd, gPcIo + SND_FIRST, SND_SIZE);
+    /* The mix sees each restart once: the game's register drops the bit, like the hardware */
+    for (i = 0; i < 4; i++)
+        PcIoWrite16(sRestartRegs[i], PcIoRead16(sRestartRegs[i]) & 0x7FFF);
+    sSnapCnt1X = PcIoRead16(IO_SOUND1CNT_X);
+}
+
+/* Sound hardware side: the PSG channels and the FIFOs mixed into sOutput */
+static void PcAudioMix(void)
+{
+    uint16_t soundCntL = SndRead16(IO_SOUNDCNT_L);
+    uint16_t soundCntH = SndRead16(IO_SOUNDCNT_H);
+    int masterOn = SndRead8(IO_SOUNDCNT_X) & 0x80;
+    int fifoCount = sFifoCount;
+#ifdef PC_HOST_3DS
+    /*
+     * 3DS: the frame keeps the game's own sample rate, one output sample per FIFO sample. The
+     * DSP resamples it (platform/3ds/pc_host_3ds.c), so nothing here runs at the output rate.
+     */
+    int frames = fifoCount;
+    const double dt = fifoCount > 0 ? 1.0 / (fifoCount * GBA_FPS) : 0;
+#else
     double framesExact = OUTPUT_RATE / GBA_FPS + sOutputCarry;
     int frames = (int)framesExact;
     const double dt = 1.0 / OUTPUT_RATE;
+#endif
     int psgShift = 2 - (soundCntH & 3);
     int volA = (soundCntH & 4) ? 4 : 2;
     int volB = (soundCntH & 8) ? 4 : 2;
     int i;
 
+#ifndef PC_HOST_3DS
     sOutputCarry = framesExact - frames;
+#endif
     if (frames > MAX_OUTPUT_FRAMES)
         frames = MAX_OUTPUT_FRAMES;
     if (psgShift < 0)
@@ -372,5 +432,25 @@ void PcAudioFrame(void)
         sPrevB = sFifoB[fifoCount - 1];
     }
 
-    PcHostQueueAudio(sOutput, frames);
+    sOutputFrames = frames;
+}
+
+void PcAudioFrame(void)
+{
+#ifdef PC_HOST_3DS
+    /*
+     * 3DS: the mix of this frame runs on core 1 during the next one; its samples go out at the
+     * start of the next frame (one frame later than the game made them)
+     */
+    PcHostAudioWait();
+    if (sOutputFrames > 0)
+        PcHostQueueAudio(sOutput, sOutputFrames);
+    sOutputFrames = 0;
+    PcAudioCollect();
+    PcHostAudioStart(PcAudioMix);
+#else
+    PcAudioCollect();
+    PcAudioMix();
+    PcHostQueueAudio(sOutput, sOutputFrames);
+#endif
 }
