@@ -376,6 +376,11 @@ void PcHostQueueAudio(const int16_t* samples, int frames);
 void PcHostAudioStart(void (*mix)(void));
 /* Waits until the mix PcHostAudioStart started is done */
 void PcHostAudioWait(void);
+/* Runs a job (a file write) on a thread of its own on core 0, below the main thread. One at a
+ * time: wait or check Busy before starting another. Without the thread it runs right here. */
+void PcHostBackgroundStart(void (*job)(void));
+int PcHostBackgroundBusy(void);
+void PcHostBackgroundWait(void);
 #endif
 int PcHostShouldQuit(void);
 void PcHostShutdown(void);

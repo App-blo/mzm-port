@@ -23,7 +23,11 @@ static uint8_t sLastSaved[SAVE_SIZE] __attribute__((aligned(4)));
 static int sEnabled;
 static uint32_t sFramesSinceCheck;
 
-static void PcSaveWrite(void)
+/* What is being written: a copy, so the game can go on changing SRAM meanwhile */
+static uint8_t sWriteBuf[SAVE_SIZE] __attribute__((aligned(4)));
+static volatile int sWriteFailed;
+
+static void PcSaveWriteFile(void)
 {
     char tmpPath[1040];
     FILE* f;
@@ -34,14 +38,16 @@ static void PcSaveWrite(void)
     if (f == NULL)
     {
         fprintf(stderr, "save: could not write %s\n", tmpPath);
+        sWriteFailed = 1;
         return;
     }
 
-    if (fwrite(gPcSram, 1, SAVE_SIZE, f) != SAVE_SIZE)
+    if (fwrite(sWriteBuf, 1, SAVE_SIZE, f) != SAVE_SIZE)
     {
         fclose(f);
         remove(tmpPath);
         fprintf(stderr, "save: short write to %s\n", tmpPath);
+        sWriteFailed = 1;
         return;
     }
     fclose(f);
@@ -50,10 +56,53 @@ static void PcSaveWrite(void)
     if (rename(tmpPath, sSavePath) != 0)
     {
         fprintf(stderr, "save: could not replace %s\n", sSavePath);
+        sWriteFailed = 1;
         return;
     }
+}
 
+static int PcSaveBusy(void)
+{
+#ifdef PC_HOST_3DS
+    return PcHostBackgroundBusy();
+#else
+    return 0;
+#endif
+}
+
+static void PcSaveWait(void)
+{
+#ifdef PC_HOST_3DS
+    PcHostBackgroundWait();
+#endif
+}
+
+static void PcSaveWrite(int now)
+{
+    memcpy(sWriteBuf, gPcSram, SAVE_SIZE);
     memcpy(sLastSaved, gPcSram, SAVE_SIZE);
+#ifdef PC_HOST_3DS
+    if (!now)
+    {
+        /* The SD takes ~200 ms: on its own thread */
+        PcHostBackgroundStart(PcSaveWriteFile);
+        return;
+    }
+#else
+    (void)now;
+#endif
+    PcSaveWriteFile();
+}
+
+/* A write that failed is tried again at the next check */
+static int PcSaveChanged(void)
+{
+    if (sWriteFailed)
+    {
+        sWriteFailed = 0;
+        return 1;
+    }
+    return !PcSame32(sLastSaved, gPcSram, SAVE_SIZE);
 }
 
 void PcSaveInit(const char* exeDir)
@@ -108,14 +157,20 @@ void PcSaveFrame(void)
 
     if (++sFramesSinceCheck < SAVE_CHECK_INTERVAL)
         return;
+    /* Still writing the last one: look again next frame */
+    if (PcSaveBusy())
+        return;
     sFramesSinceCheck = 0;
 
-    if (!PcSame32(sLastSaved, gPcSram, SAVE_SIZE))
-        PcSaveWrite();
+    if (PcSaveChanged())
+        PcSaveWrite(0);
 }
 
 void PcSaveFlush(void)
 {
-    if (sEnabled && !PcSame32(sLastSaved, gPcSram, SAVE_SIZE))
-        PcSaveWrite();
+    if (!sEnabled)
+        return;
+    PcSaveWait();
+    if (PcSaveChanged())
+        PcSaveWrite(1);
 }

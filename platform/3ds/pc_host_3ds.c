@@ -625,6 +625,84 @@ void PcHostAudioWait(void)
     sMixBusy = 0;
 }
 
+/*
+ * Background jobs: the save file goes to the SD from here, so the 200 ms the SD takes no longer
+ * stop the game. Core 0 like the main thread, but below it: it runs while the main thread waits.
+ */
+#define BACKGROUND_STACK (32 * 1024)
+#define BACKGROUND_PRIO  0x38
+static Thread sBgThread;
+static LightEvent sBgGo, sBgDone;
+static void (*volatile sBgJob)(void);
+static volatile int sBgQuit;
+static int sBgBusy;
+
+static void PcBackgroundThread(void* arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        LightEvent_Wait(&sBgGo);
+        if (sBgQuit)
+            break;
+        {
+            u64 t0 = svcGetSystemTick();
+
+            sBgJob();
+            LOG("guardado en segundo plano: %.1f ms", (double)(svcGetSystemTick() - t0) * 1000.0 / SYSCLOCK_ARM11);
+        }
+        LightEvent_Signal(&sBgDone);
+    }
+}
+
+static void PcBackgroundInit(void)
+{
+    LightEvent_Init(&sBgGo, RESET_ONESHOT);
+    LightEvent_Init(&sBgDone, RESET_ONESHOT);
+    sBgThread = threadCreate(PcBackgroundThread, NULL, BACKGROUND_STACK, BACKGROUND_PRIO, 0, true);
+    if (sBgThread == NULL)
+        LOG("guardado: sin hilo aparte, se escribe en el principal");
+}
+
+static void PcBackgroundExit(void)
+{
+    if (sBgThread == NULL)
+        return;
+    PcHostBackgroundWait();
+    sBgQuit = 1;
+    LightEvent_Signal(&sBgGo);
+    threadJoin(sBgThread, U64_MAX);
+    sBgThread = NULL;
+}
+
+void PcHostBackgroundStart(void (*job)(void))
+{
+    if (sBgThread == NULL)
+    {
+        job();
+        return;
+    }
+    PcHostBackgroundWait();
+    sBgJob = job;
+    sBgBusy = 1;
+    LightEvent_Signal(&sBgGo);
+}
+
+int PcHostBackgroundBusy(void)
+{
+    if (sBgBusy && LightEvent_TryWait(&sBgDone))
+        sBgBusy = 0;
+    return sBgBusy;
+}
+
+void PcHostBackgroundWait(void)
+{
+    if (!sBgBusy)
+        return;
+    LightEvent_Wait(&sBgDone);
+    sBgBusy = 0;
+}
+
 /* ---------------------------------------------------------------- Menu */
 
 static uint32_t sMenuFrame[PC_MAX_SCREEN_W * GBA_SCREEN_H];
@@ -868,12 +946,14 @@ int PcHostInit(void)
     hidSetRepeatParameters(20, 5);
     PcAudioInit();
     PcMixInit();
+    PcBackgroundInit();
     return 1;
 }
 
 void PcHostShutdown(void)
 {
     LOG("salida tras %lu cuadros", (unsigned long)sFrameCount);
+    PcBackgroundExit();
     PcMixExit();
     if (sAudioOk)
     {
