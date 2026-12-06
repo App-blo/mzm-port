@@ -1,0 +1,734 @@
+/*
+ * 3DS layer compositor. The PPU (pc_ppu.c) draws each BG into its own texture and the sprites
+ * into another, and keeps the state of every line (gPcLineState). Here the GPU stacks them like
+ * the GBA does, into a 512x256 texture at the GBA's resolution, which is then drawn enlarged on
+ * the top screen:
+ *  - lines with the same state form a band; inside a band, the windows split the columns into
+ *    spans, each with the layers (and the color effect) its window allows;
+ *  - in each span: the backdrop, then from priority 3 to 0 the BGs of that priority (higher
+ *    index first) and the sprites of that priority on top; transparent texels are discarded by
+ *    the alpha test, the sprite pass picks its priority by the texel's alpha;
+ *  - alpha blending is the GPU's blending with constant factors (EVA for the layer, EVB for what
+ *    is below), brightness up / down a texture combiner.
+ * Differences with the GBA: a blended layer mixes with whatever is below, not only with a second
+ * target layer; the sprite window (OBJ window) is not applied.
+ */
+#include <3ds.h>
+#include <citro3d.h>
+#include <string.h>
+
+#include "pc_platform.h"
+#include "log_3ds.h"
+#include "gpu_3ds.h"
+
+extern const unsigned char compose_shbin[];
+extern const unsigned int compose_shbin_size;
+
+#define TEX_W PC_FRAME_PITCH
+#define TEX_H 256
+#define TOP_W 400
+#define TOP_H 240
+#define MAX_VERTICES 8192
+
+#define LAYER_OBJ 4
+
+typedef struct {
+    float x, y;
+    float u, v;
+} Vertex;
+
+/* Offsets of the tiled layout (menu and debug reads) */
+static uint32_t gPcTexCol[PC_FRAME_PITCH];
+static uint32_t gPcTexRow[GBA_SCREEN_H];
+/*
+ * What the PPU writes: each layer in linear rows (PC_FRAME_PITCH pixels, 160 rows), in the
+ * texture's format. The GPU's transfer engine tiles them into the textures each frame: writing
+ * the tiled layout from the CPU scattered every line over the cache.
+ */
+static uint16_t* sBgLinear[2][4];
+static uint32_t* sObjLinear[2];
+/*
+ * Two sets: the PPU writes one while the GPU still tiles the other (the last frame), so the CPU
+ * never waits for the GPU at the start of a frame
+ */
+int gPcLayerBuffer;
+
+static C3D_Tex sBgTex[4];
+/* Whole-map textures of the text BGs (pc_ppu.c keeps them up to date) */
+static C3D_Tex sBgMapTex[4];
+static int sBgMapW[4], sBgMapH[4];
+static C3D_Tex sObjTex;
+static C3D_Tex sMenuTex;
+/* The composed frame (GBA resolution), drawn on the screen afterwards */
+static C3D_Tex sFrameTex;
+static C3D_RenderTarget* sFrameTarget;
+static C3D_RenderTarget* sTop;
+static DVLB_s* sDvlb;
+static shaderProgram_s sProgram;
+static int sProjLoc;
+static Vertex* sVertices;
+static int sVertexCount;
+static int sInFrame;
+static int sLastW = GBA_SCREEN_W;
+static int sDrawCalls;
+
+uint16_t* PcHostBgLayer(int bg)
+{
+    return sBgLinear[gPcLayerBuffer][bg];
+}
+
+uint32_t* PcHostObjLayer(void)
+{
+    return sObjLinear[gPcLayerBuffer];
+}
+
+/* Offsets of the tiled layout: 8x8 tiles in rows, Z order inside a tile, the first row on top */
+static void PcGpuTablesInit(void)
+{
+    int x, y;
+
+    for (x = 0; x < TEX_W; x++)
+        gPcTexCol[x] = (uint32_t)((x >> 3) * 64 + ((x & 1) | ((x & 2) << 1) | ((x & 4) << 2)));
+    for (y = 0; y < GBA_SCREEN_H; y++)
+        gPcTexRow[y] = (uint32_t)((y >> 3) * (TEX_W / 8) * 64 + (((y & 1) << 1) | ((y & 2) << 2) | ((y & 4) << 3)));
+}
+
+static int PcTexInitClear(C3D_Tex* tex, GPU_TEXCOLOR format, int bytes)
+{
+    if (!C3D_TexInit(tex, TEX_W, TEX_H, format))
+        return 0;
+    memset(tex->data, 0, (size_t)TEX_W * TEX_H * (size_t)bytes);
+    C3D_TexFlush(tex);
+    C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    return 1;
+}
+
+int PcGpuInit(void)
+{
+    int i, b;
+    C3D_AttrInfo* attr;
+    C3D_BufInfo* buf;
+
+    PcGpuTablesInit();
+    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2);
+
+    /* The screen is RGB565: the target's output must say so (with RGBA8 the image doubles) */
+    sTop = C3D_RenderTargetCreate(TOP_H, TOP_W, GPU_RB_RGBA8, -1);
+    if (sTop == NULL)
+        return 0;
+    C3D_RenderTargetSetOutput(sTop, GFX_TOP, GFX_LEFT,
+        GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) |
+        GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
+        GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
+
+    for (i = 0; i < 4; i++)
+    {
+        if (!PcTexInitClear(&sBgTex[i], GPU_RGBA5551, 2))
+            return 0;
+        for (b = 0; b < 2; b++)
+        {
+            sBgLinear[b][i] = (uint16_t*)linearAlloc(TEX_W * GBA_SCREEN_H * 2);
+            if (sBgLinear[b][i] == NULL)
+                return 0;
+            memset(sBgLinear[b][i], 0, TEX_W * GBA_SCREEN_H * 2);
+        }
+    }
+    if (!PcTexInitClear(&sObjTex, GPU_RGBA8, 4) || !PcTexInitClear(&sMenuTex, GPU_RGBA8, 4))
+        return 0;
+    for (b = 0; b < 2; b++)
+    {
+        sObjLinear[b] = (uint32_t*)linearAlloc(TEX_W * GBA_SCREEN_H * 4);
+        if (sObjLinear[b] == NULL)
+            return 0;
+        memset(sObjLinear[b], 0, TEX_W * GBA_SCREEN_H * 4);
+    }
+
+    if (!C3D_TexInitVRAM(&sFrameTex, TEX_W, TEX_H, GPU_RGBA8))
+        return 0;
+    sFrameTarget = C3D_RenderTargetCreateFromTex(&sFrameTex, GPU_TEXFACE_2D, 0, -1);
+    if (sFrameTarget == NULL)
+        return 0;
+    C3D_TexSetWrap(&sFrameTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+
+    sVertices = (Vertex*)linearAlloc(MAX_VERTICES * sizeof(Vertex));
+    if (sVertices == NULL)
+        return 0;
+
+    sDvlb = DVLB_ParseFile((u32*)compose_shbin, compose_shbin_size);
+    shaderProgramInit(&sProgram);
+    shaderProgramSetVsh(&sProgram, &sDvlb->DVLE[0]);
+    C3D_BindProgram(&sProgram);
+    sProjLoc = shaderInstanceGetUniformLocation(sProgram.vertexShader, "projection");
+
+    attr = C3D_GetAttrInfo();
+    AttrInfo_Init(attr);
+    AttrInfo_AddLoader(attr, 0, GPU_FLOAT, 2);
+    AttrInfo_AddLoader(attr, 1, GPU_FLOAT, 2);
+    buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, sVertices, sizeof(Vertex), 2, 0x10);
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    return 1;
+}
+
+void PcGpuExit(void)
+{
+    int i;
+
+    for (i = 0; i < 4; i++)
+        if (sBgMapW[i] != 0)
+            C3D_TexDelete(&sBgMapTex[i]);
+    C3D_RenderTargetDelete(sFrameTarget);
+    C3D_RenderTargetDelete(sTop);
+    C3D_TexDelete(&sFrameTex);
+    for (i = 0; i < 4; i++)
+    {
+        C3D_TexDelete(&sBgTex[i]);
+        linearFree(sBgLinear[0][i]);
+        linearFree(sBgLinear[1][i]);
+    }
+    linearFree(sObjLinear[0]);
+    linearFree(sObjLinear[1]);
+    C3D_TexDelete(&sObjTex);
+    C3D_TexDelete(&sMenuTex);
+    shaderProgramFree(&sProgram);
+    DVLB_Free(sDvlb);
+    linearFree(sVertices);
+    C3D_Fini();
+}
+
+/* ---------------------------------------------------------------- Draw helpers */
+
+static void PcSetProjection(int screen)
+{
+    C3D_Mtx m;
+
+    if (screen)
+        Mtx_OrthoTilt(&m, 0.0f, TOP_W, TOP_H, 0.0f, 0.0f, 1.0f, true);
+    else
+        Mtx_Ortho(&m, 0.0f, TEX_W, TEX_H, 0.0f, 0.0f, 1.0f, true);
+    /* Depth: always -0.5, inside the clip volume (as in RE4's blit) */
+    m.r[2].c[3] = m.r[2].c[2] = m.r[2].c[1] = 0.0f;
+    m.r[2].c[0] = -0.5f;
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, &m);
+}
+
+static void PcEnvReset(void)
+{
+    int i;
+
+    for (i = 0; i < 6; i++)
+    {
+        C3D_TexEnv* env = C3D_GetTexEnv(i);
+
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, i == 0 ? GPU_TEXTURE0 : GPU_PREVIOUS, 0, 0);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    }
+}
+
+/* The texture as it is */
+static void PcEnvTexture(void)
+{
+    PcEnvReset();
+}
+
+/* One color everywhere (0xAABBGGRR) */
+static void PcEnvSolid(u32 color)
+{
+    C3D_TexEnv* env;
+
+    PcEnvReset();
+    env = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, 0, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_TexEnvColor(env, color);
+}
+
+static u32 PcGray(int level)
+{
+    u32 v = (u32)(level < 0 ? 0 : (level > 255 ? 255 : level));
+    return 0xFF000000 | (v << 16) | (v << 8) | v;
+}
+
+/* Brightness down: color * (16 - evy) / 16 (GBA effect 3) */
+static void PcEnvDarken(int evy)
+{
+    C3D_TexEnv* env;
+
+    PcEnvReset();
+    env = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvColor(env, PcGray((16 - evy) * 255 / 16));
+}
+
+/* Brightness up: color + (1 - color) * evy / 16 = color * (16 - evy) / 16 + evy / 16 (effect 2) */
+static void PcEnvBrighten(int evy)
+{
+    C3D_TexEnv* env;
+
+    PcEnvReset();
+    env = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvColor(env, PcGray((16 - evy) * 255 / 16));
+    env = C3D_GetTexEnv(1);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_ADD);
+    C3D_TexEnvColor(env, PcGray(evy * 255 / 16));
+}
+
+static void PcBlendNone(void)
+{
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+}
+
+/* layer * eva / 16 + below * evb / 16 (GBA effect 1, semi-transparent sprites) */
+static void PcBlendAlpha(int eva, int evb)
+{
+    u32 a = (u32)(eva * 255 / 16);
+    u32 b = (u32)(evb * 255 / 16);
+
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_ALPHA, GPU_CONSTANT_COLOR, GPU_ONE, GPU_ZERO);
+    C3D_BlendingColor((a << 24) | (b << 16) | (b << 8) | b);
+}
+
+uint16_t* PcHostBgMapTexture(int bg, int w, int h)
+{
+    C3D_Tex* tex = &sBgMapTex[bg];
+
+    if (sBgMapW[bg] == w && sBgMapH[bg] == h)
+        return (uint16_t*)tex->data;
+    if (sBgMapW[bg] != 0)
+        C3D_TexDelete(tex);
+    sBgMapW[bg] = sBgMapH[bg] = 0;
+    if (!C3D_TexInit(tex, (u16)w, (u16)h, GPU_RGBA5551))
+    {
+        LOG("sin memoria para el mapa del fondo %d (%dx%d)", bg, w, h);
+        return NULL;
+    }
+    C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(tex, GPU_REPEAT, GPU_REPEAT);
+    sBgMapW[bg] = w;
+    sBgMapH[bg] = h;
+    return (uint16_t*)tex->data;
+}
+
+void PcHostBgMapBegin(void)
+{
+    PcGpuFrameStart();
+}
+
+/* Rectangle (x0, y0)-(x1, y1) in pixels, texture (u0, v0)-(u1, v1) */
+static void PcQuad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1)
+{
+    Vertex* v;
+
+    if (sVertexCount + 4 > MAX_VERTICES)
+        return;
+    v = &sVertices[sVertexCount];
+    v[0] = (Vertex){ x0, y0, u0, v0 };
+    v[1] = (Vertex){ x1, y0, u1, v0 };
+    v[2] = (Vertex){ x0, y1, u0, v1 };
+    v[3] = (Vertex){ x1, y1, u1, v1 };
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, sVertexCount, 4);
+    sVertexCount += 4;
+    sDrawCalls++;
+}
+
+/* A rectangle of a layer texture, at the same place in the frame texture */
+static void PcLayerQuad(int x0, int y0, int x1, int y1)
+{
+    PcQuad((float)x0, (float)y0, (float)x1, (float)y1, (float)x0 / TEX_W, 1.0f - (float)y0 / TEX_H,
+        (float)x1 / TEX_W, 1.0f - (float)y1 / TEX_H);
+}
+
+/*
+ * A rectangle of BG bg's map texture: frame column fx shows map pixel fx - x0 - margin + hofs
+ * of line y + vofs, wrapping like the GBA (the texture repeats). The room's clipped margins stay
+ * empty.
+ */
+static void PcMapQuad(const struct PcLineState* st, int bg, int x0, int y0, int x1, int y1)
+{
+    int w = sBgMapW[bg], h = sBgMapH[bg];
+    int mx, my;
+    float u0, v0;
+
+    if (x0 < st->bdX0)
+        x0 = st->bdX0;
+    if (x1 > st->bdX1)
+        x1 = st->bdX1;
+    if (x0 >= x1 || w == 0)
+        return;
+    mx = (x0 - st->x0 - st->margin + gPcBgMap.hofs[bg]) & (w - 1);
+    my = (y0 + gPcBgMap.vofs[bg]) & (h - 1);
+    u0 = (float)mx / w;
+    v0 = 1.0f - (float)my / h;
+    C3D_TexBind(0, &sBgMapTex[bg]);
+    PcQuad((float)x0, (float)y0, (float)x1, (float)y1, u0, v0, u0 + (float)(x1 - x0) / w,
+        v0 - (float)(y1 - y0) / h);
+}
+
+/* GBA color -> 0xAABBGGRR */
+static u32 PcGbaToAbgr(uint16_t c)
+{
+    u32 r = c & 0x1F, g = (c >> 5) & 0x1F, b = (c >> 10) & 0x1F;
+
+    r = (r << 3) | (r >> 2);
+    g = (g << 3) | (g >> 2);
+    b = (b << 3) | (b >> 2);
+    return 0xFF000000 | (b << 16) | (g << 8) | r;
+}
+
+/* ---------------------------------------------------------------- Composition */
+
+static int PcInRange(int value, int start, int end, int limit)
+{
+    /* As on the GBA: a right edge past the screen or before the left one means the screen edge */
+    if (end > limit || start > end)
+        end = limit;
+    return value >= start && value < end;
+}
+
+/* Layers and effect allowed at a frame column of the band (bits 0-4 layers, bit 5 effects) */
+static int PcWindowMask(const struct PcLineState* st, int fx)
+{
+    int wx = fx - st->x0 - st->margin;
+
+    if (!(st->windows & 7))
+        return 0x3F;
+    /* The margins take the window state of the nearest screen edge */
+    if (wx < 0)
+        wx = 0;
+    else if (wx >= GBA_SCREEN_W)
+        wx = GBA_SCREEN_W - 1;
+    if ((st->windows & 1) && st->win0In && PcInRange(wx, st->win0h >> 8, st->win0h & 0xFF, GBA_SCREEN_W))
+        return st->winin & 0x3F;
+    if ((st->windows & 2) && st->win1In && PcInRange(wx, st->win1h >> 8, st->win1h & 0xFF, GBA_SCREEN_W))
+        return (st->winin >> 8) & 0x3F;
+    return st->winout & 0x3F;
+}
+
+/* Sets how layer `layer` is drawn: its color effect, if the window lets it have one */
+static void PcLayerEffect(const struct PcLineState* st, int layer, int mask)
+{
+    int effect = (st->bldcnt >> 6) & 3;
+
+    PcBlendNone();
+    PcEnvTexture();
+    if (!(mask & 0x20) || !((st->bldcnt >> layer) & 1))
+        return;
+    if (effect == 1 && (st->bldcnt >> 8) != 0)
+        PcBlendAlpha(st->eva, st->evb);
+    else if (effect == 2)
+        PcEnvBrighten(st->evy);
+    else if (effect == 3)
+        PcEnvDarken(st->evy);
+}
+
+static uint16_t PcBackdropColor(const struct PcLineState* st, int mask)
+{
+    uint16_t c = st->backdrop;
+    int effect = (st->bldcnt >> 6) & 3;
+    int r = c & 0x1F, g = (c >> 5) & 0x1F, b = (c >> 10) & 0x1F;
+
+    if (!(mask & 0x20) || !((st->bldcnt >> 5) & 1))
+        return c;
+    if (effect == 2)
+    {
+        r += ((31 - r) * st->evy) >> 4;
+        g += ((31 - g) * st->evy) >> 4;
+        b += ((31 - b) * st->evy) >> 4;
+    }
+    else if (effect == 3)
+    {
+        r -= (r * st->evy) >> 4;
+        g -= (g * st->evy) >> 4;
+        b -= (b * st->evy) >> 4;
+    }
+    return (uint16_t)(r | (g << 5) | (b << 10));
+}
+
+static void PcComposeSpan(const struct PcLineState* st, int objMask, int y0, int y1, int x0, int x1, int mask)
+{
+    int p, i;
+    int bx0 = x0 > st->bdX0 ? x0 : st->bdX0;
+    int bx1 = x1 < st->bdX1 ? x1 : st->bdX1;
+
+    /* Backdrop */
+    if (bx0 < bx1)
+    {
+        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        PcBlendNone();
+        PcEnvSolid(PcGbaToAbgr(PcBackdropColor(st, mask)));
+        PcLayerQuad(bx0, y0, bx1, y1);
+    }
+
+    for (p = 3; p >= 0; p--)
+    {
+        for (i = 3; i >= 0; i--)
+        {
+            if (!((st->bgOn >> i) & 1) || st->bgPriority[i] != p || !((mask >> i) & 1))
+                continue;
+            C3D_AlphaTest(true, GPU_GREATER, 0);
+            PcLayerEffect(st, i, mask);
+            if ((st->bgMap >> i) & 1)
+                PcMapQuad(st, i, x0, y0, x1, y1);
+            else
+            {
+                C3D_TexBind(0, &sBgTex[i]);
+                PcLayerQuad(x0, y0, x1, y1);
+            }
+        }
+
+        if (!st->objOn || !(mask & (1 << LAYER_OBJ)))
+            continue;
+        C3D_TexBind(0, &sObjTex);
+        if ((objMask >> p) & 1)
+        {
+            C3D_AlphaTest(true, GPU_EQUAL, PC_OBJ_ALPHA(p, 0));
+            PcLayerEffect(st, LAYER_OBJ, mask);
+            PcLayerQuad(x0, y0, x1, y1);
+        }
+        if ((objMask >> (4 + p)) & 1)
+        {
+            C3D_AlphaTest(true, GPU_EQUAL, PC_OBJ_ALPHA(p, 1));
+            PcEnvTexture();
+            if ((mask & 0x20) && (st->bldcnt >> 8) != 0)
+                PcBlendAlpha(st->eva, st->evb);
+            else
+                PcBlendNone();
+            PcLayerQuad(x0, y0, x1, y1);
+        }
+    }
+}
+
+/* Lines a and b look the same to the compositor (the sprites present aside) */
+static int PcSameBand(const struct PcLineState* a, const struct PcLineState* b)
+{
+    const uint32_t* pa = (const uint32_t*)a;
+    const uint32_t* pb = (const uint32_t*)b;
+    unsigned i;
+
+    /* objPrioMask is the 4th byte of the first word (little endian) */
+    if ((pa[0] ^ pb[0]) & 0x00FFFFFF)
+        return 0;
+    for (i = 1; i < sizeof(*a) / 4; i++)
+    {
+        if (pa[i] != pb[i])
+            return 0;
+    }
+    return 1;
+}
+
+static void PcComposeBand(int y0, int y1)
+{
+    const struct PcLineState* st = &gPcLineState[y0];
+    int objMask = 0;
+    int y, x, start, mask;
+
+    if (st->forcedBlank)
+    {
+        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        PcBlendNone();
+        PcEnvSolid(0xFFFFFFFF);
+        PcLayerQuad(st->x0, y0, st->x1, y1);
+        return;
+    }
+
+    for (y = y0; y < y1; y++)
+        objMask |= gPcLineState[y].objPrioMask;
+
+    /* Spans of columns with the same window state */
+    start = st->x0;
+    mask = PcWindowMask(st, start);
+    for (x = st->x0 + 1; x <= st->x1; x++)
+    {
+        int m = x < st->x1 ? PcWindowMask(st, x) : -1;
+
+        if (m == mask)
+            continue;
+        PcComposeSpan(st, objMask, y0, y1, start, x, mask);
+        start = x;
+        mask = m;
+    }
+}
+
+/* BGs some line of the frame showed: only those are tiled */
+static int sBgUsed;
+
+static void PcFlushLayers(void)
+{
+    int i;
+
+    const u32 dim = GX_BUFFER_DIM(TEX_W, GBA_SCREEN_H);
+    const u32 flags16 = GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
+        GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB5A1) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB5A1) |
+        GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO);
+    const u32 flags32 = GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
+        GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) |
+        GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO);
+
+    /*
+     * Queued before the frame's drawing: the transfers run first, in order. No flush here: the
+     * queue only runs at C3D_FrameEnd, which flushes the whole linear heap first (the layers,
+     * the vertices, the menu texture)
+     */
+    for (i = 0; i < 4; i++)
+    {
+        if (!(sBgUsed >> i & 1))
+            continue;
+        GX_DisplayTransfer((u32*)sBgLinear[gPcLayerBuffer][i], dim, (u32*)sBgTex[i].data, dim, flags16);
+    }
+    GX_DisplayTransfer(sObjLinear[gPcLayerBuffer], dim, (u32*)sObjTex.data, dim, flags32);
+}
+
+void PcGpuFrameStart(void)
+{
+    if (sInFrame)
+        return;
+    /* Waits for the GPU to finish the last frame: the CPU is about to write the layers */
+    C3D_FrameBegin(0);
+    sInFrame = 1;
+    sVertexCount = 0;
+    sDrawCalls = 0;
+}
+
+/* Draws the frame texture (w columns) on the top screen, enlarged by `scale` */
+static void PcDrawFrameOnScreen(C3D_Tex* tex, int w, float scale, int filter, u32 modulate)
+{
+    float dw = w * scale, dh = GBA_SCREEN_H * scale;
+    float left = (TOP_W - dw) / 2.0f, top = (TOP_H - dh) / 2.0f;
+
+    C3D_TexSetFilter(tex, filter ? GPU_LINEAR : GPU_NEAREST, filter ? GPU_LINEAR : GPU_NEAREST);
+    C3D_TexBind(0, tex);
+    C3D_AlphaTest(tex == &sMenuTex, GPU_GREATER, 0);
+    PcBlendNone();
+    if (modulate != 0xFFFFFFFF)
+    {
+        C3D_TexEnv* env;
+
+        PcEnvReset();
+        env = C3D_GetTexEnv(0);
+        C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
+        C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+        C3D_TexEnvColor(env, modulate);
+    }
+    else
+        PcEnvTexture();
+    PcQuad(left, top, left + dw, top + dh, 0.0f, 1.0f, (float)w / TEX_W, 1.0f - (float)GBA_SCREEN_H / TEX_H);
+}
+
+/* Composes the frame the PPU left in the layers and shows it */
+void PcGpuCompose(int w, float scale, int filter)
+{
+    int y0, y;
+
+    PcGpuFrameStart();
+    sBgUsed = 0;
+    for (y = 0; y < GBA_SCREEN_H; y++)
+        sBgUsed |= gPcLineState[y].bgOn & ~gPcLineState[y].bgMap;
+    PcFlushLayers();
+
+    C3D_RenderTargetClear(sFrameTarget, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_FrameDrawOn(sFrameTarget);
+    PcSetProjection(0);
+    for (y0 = 0; y0 < GBA_SCREEN_H; y0 = y)
+    {
+        for (y = y0 + 1; y < GBA_SCREEN_H && PcSameBand(&gPcLineState[y0], &gPcLineState[y]); y++)
+            ;
+        PcComposeBand(y0, y);
+    }
+    sLastW = w;
+
+    C3D_RenderTargetClear(sTop, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_FrameDrawOn(sTop);
+    PcSetProjection(1);
+    PcDrawFrameOnScreen(&sFrameTex, w, scale, filter, 0xFFFFFFFF);
+
+    C3D_FrameEnd(0);
+    sInFrame = 0;
+    /* The next frame goes into the other set */
+    gPcLayerBuffer ^= 1;
+}
+
+/*
+ * Options menu: the last frame darkened, the menu on top. `menu` is ABGR8888, w x 160, alpha 0
+ * where the menu draws nothing.
+ */
+void PcGpuShowMenu(const uint32_t* menu, int w, float scale, int filter)
+{
+    uint32_t* tex = (uint32_t*)sMenuTex.data;
+    int x, y;
+
+    for (y = 0; y < GBA_SCREEN_H; y++)
+    {
+        for (x = 0; x < w; x++)
+        {
+            uint32_t c = menu[y * w + x];
+
+            /* 0xAABBGGRR -> 0xRRGGBBAA */
+            tex[gPcTexRow[y] + gPcTexCol[x]] =
+                ((c & 0xFF) << 24) | (((c >> 8) & 0xFF) << 16) | (((c >> 16) & 0xFF) << 8) | (c >> 24);
+        }
+    }
+
+    PcGpuFrameStart();
+    C3D_RenderTargetClear(sTop, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_FrameDrawOn(sTop);
+    PcSetProjection(1);
+    PcDrawFrameOnScreen(&sFrameTex, sLastW, scale, filter, 0xFF404040);
+    PcDrawFrameOnScreen(&sMenuTex, w, scale, filter, 0xFFFFFFFF);
+    C3D_FrameEnd(0);
+    sInFrame = 0;
+}
+
+int PcGpuDrawCalls(void)
+{
+    return sDrawCalls;
+}
+
+/*
+ * Cache flushes go straight to the kernel. GSPGPU_FlushDataCache asks the GSP service, on the
+ * system core, to make the same kernel call: a round trip to the other core each time (about
+ * 0.6 ms for the whole linear heap on an Old 3DS, measured in emerald-3ds), and citro3d makes one
+ * every frame. Linked with --wrap (Makefile); if the kernel refuses, the service is used.
+ */
+Result __real_GSPGPU_FlushDataCache(const void* adr, u32 size);
+static int sFlushRefused;
+
+Result __wrap_GSPGPU_FlushDataCache(const void* adr, u32 size)
+{
+    Result rc;
+
+    if (!sFlushRefused)
+    {
+        rc = svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)adr, size);
+        if (R_SUCCEEDED(rc))
+            return rc;
+        sFlushRefused = 1;
+        LOG("svcFlushProcessDataCache rechazado (0x%08lx): se usa el servicio GSP", (unsigned long)rc);
+    }
+    return __real_GSPGPU_FlushDataCache(adr, size);
+}
+
+void PcGpuReadFrame(uint32_t* out, int w)
+{
+    /* The CPU reads VRAM directly; texels are 0xRRGGBBAA */
+    const volatile uint32_t* tex = (const volatile uint32_t*)sFrameTex.data;
+    int x, y;
+
+    for (y = 0; y < GBA_SCREEN_H; y++)
+    {
+        for (x = 0; x < w; x++)
+        {
+            uint32_t c = tex[gPcTexRow[y] + gPcTexCol[x]];
+
+            out[y * w + x] = 0xFF000000 | ((c >> 8) & 0xFF) << 16 | ((c >> 16) & 0xFF) << 8 | (c >> 24);
+        }
+    }
+}
