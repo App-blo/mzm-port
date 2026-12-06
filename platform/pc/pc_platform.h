@@ -30,7 +30,7 @@ extern uint8_t gPcVram[PC_VRAM_SIZE];
  */
 #define PC_VRAM_DIRTY_WORDS (PC_VRAM_SIZE / 32 / 32)
 extern uint32_t gPcVramDirty[PC_VRAM_DIRTY_WORDS];
-void PcVramTouch(const volatile void* dst, uint32_t bytes);
+void PcVramTouch(const volatile void* dst, unsigned int bytes);
 void PcVramTouchAll(void);
 extern uint8_t gPcOam[PC_OAM_SIZE];
 extern uint8_t gPcSram[PC_SRAM_SIZE];

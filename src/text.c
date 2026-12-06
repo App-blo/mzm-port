@@ -149,6 +149,10 @@ void TextDrawCharacter(u16 charId, u32* dst, u16 indent, u8 color)
     u32 value;
     s32 i;
 
+#ifdef PLATFORM_PC
+    // The glyph goes into VRAM through dst: both passes, up to 24 words from where each starts
+    PcVramTouch(dst + ((indent & 0xFF) / 8) * 8 + (indent / 256) * 0x200, (0x100 + 24) * sizeof(u32));
+#endif // PLATFORM_PC
     BitFill(3, 0, gCurrentCharacterGfx, sizeof(gCurrentCharacterGfx), 16);
     width = TextGetCharacterWidth(charId);
 
@@ -421,6 +425,10 @@ void TextDrawMessageCharacter(u16 charId, u32* dst, u16 indent, u8 color)
     u32 value;
     s32 i;
 
+#ifdef PLATFORM_PC
+    // The glyph goes into VRAM through dst: both passes, up to 24 words from where each starts
+    PcVramTouch(dst + ((indent & 0xFF) / 8) * 8 + (indent / 256) * 0x200, (0x100 + 24) * sizeof(u32));
+#endif // PLATFORM_PC
     BitFill(3, 0, gCurrentCharacterGfx, sizeof(gCurrentCharacterGfx), 16);
     width = TextGetCharacterWidth(charId);
 

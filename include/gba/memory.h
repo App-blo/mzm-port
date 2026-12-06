@@ -21,6 +21,9 @@ extern unsigned char gPcSram[];
 #define OAM_BASE ((void *)gPcOam)
 #define ROM_BASE ((void *)0)
 #define SRAM_BASE ((void *)gPcSram)
+
+/* Marks VRAM the game writes through a pointer, for the platform's caches (pc_memory.c) */
+void PcVramTouch(const volatile void* dst, unsigned int bytes);
 #else
 #define EWRAM_BASE (void *)0x02000000
 #define IWRAM_BASE (void *)0x03000000

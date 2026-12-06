@@ -15,7 +15,7 @@ uint8_t gPcOam[PC_OAM_SIZE] ALIGNED;
 uint8_t gPcSram[PC_SRAM_SIZE] ALIGNED;
 uint32_t gPcVramDirty[PC_VRAM_DIRTY_WORDS];
 
-void PcVramTouch(const volatile void* dst, uint32_t bytes)
+void PcVramTouch(const volatile void* dst, unsigned int bytes)
 {
     uintptr_t start = (uintptr_t)dst - (uintptr_t)gPcVram;
     uintptr_t end;
