@@ -1141,6 +1141,9 @@ struct BgMap
     uint32_t banks;
     /* Map entries as drawn, row y at [64 * y] */
     uint16_t entries[64 * 64] __attribute__((aligned(4)));
+    /* Cells out of view that changed: drawn when they come into view (bit 64 * y + x) */
+    uint32_t stale[64 * 64 / 32];
+    int staleCount;
 };
 static struct BgMap sBgMap[4];
 
@@ -1251,6 +1254,7 @@ static int UpdateBgMap(int bg)
     uint32_t screenBase = ((cnt >> 8) & 0x1F) * 0x800;
     int is8bpp = (cnt >> 7) & 1;
     int full, anyDirty = 0, banks, cx, cy, i;
+    int hofs, vofs, vx0, vy0, vw, vh;
 
     if (m->tex == NULL || m->w != w || m->h != h)
     {
@@ -1268,9 +1272,30 @@ static int UpdateBgMap(int bg)
             return 0;
     }
     full = !m->valid || ((m->cnt ^ cnt) & BGCNT_MAP_BITS) != 0;
-    for (i = 0; i < PC_VRAM_DIRTY_WORDS; i++)
-        anyDirty |= m->dirty[i] != 0;
+    {
+        /* Only the VRAM its tiles can come from (sprite DMA marks VRAM every frame) */
+        uint32_t end = charBase + (is8bpp ? 0x10000u : 0x8000u);
+        uint32_t w0 = charBase >> 10, w1 = end >> 10;
+
+        for (i = (int)w0; i < (int)w1 && i < PC_VRAM_DIRTY_WORDS; i++)
+            anyDirty |= m->dirty[i] != 0;
+        /* Past the end of VRAM the tiles come from its mirror */
+        for (i = 0; end > PC_VRAM_SIZE && i < (int)((end - PC_VRAM_SIZE) >> 10); i++)
+            anyDirty |= m->dirty[(0x10000 >> 10) + i] != 0;
+    }
     banks = (int)(is8bpp ? ((m->banks >> 16) & 1 ? 0xFFFF : 0) : (m->banks & 0xFFFF));
+    hofs = PcIoRead16(IO_BG0HOFS + bg * 4) & (uint16_t)(w - 1);
+    vofs = PcIoRead16(IO_BG0VOFS + bg * 4) & (uint16_t)(h - 1);
+    /* Cells this frame shows (a tile more on each side for the partial ones) */
+    vx0 = ((hofs - sMargin) & (w - 1)) >> 3;
+    vy0 = vofs >> 3;
+    vw = (sLineW + 15) >> 3;
+    vh = (GBA_SCREEN_H + 15) >> 3;
+    if (full)
+    {
+        memset(m->stale, 0, sizeof(m->stale));
+        m->staleCount = 0;
+    }
 
     for (cy = 0; cy < (h >> 3); cy++)
     {
@@ -1292,9 +1317,48 @@ static int UpdateBgMap(int bg)
                 if (full || entry != seen[k] || ((banks >> (entry >> 12)) & 1) ||
                     (anyDirty && TileDirty(m->dirty, charBase + (entry & 0x3FFu) * (is8bpp ? 64 : 32), is8bpp)))
                 {
-                    DrawMapCell(m, cx + k, cy, entry, charBase, is8bpp);
+                    int x = cx + k;
+                    uint32_t bit = (uint32_t)(cy * 64 + x);
+
                     seen[k] = entry;
+                    if (((x - vx0) & ((w >> 3) - 1)) < vw && ((cy - vy0) & ((h >> 3) - 1)) < vh)
+                    {
+                        DrawMapCell(m, x, cy, entry, charBase, is8bpp);
+                        if ((m->stale[bit >> 5] >> (bit & 31)) & 1)
+                        {
+                            m->stale[bit >> 5] &= ~(1u << (bit & 31));
+                            m->staleCount--;
+                        }
+                    }
+                    else if (!((m->stale[bit >> 5] >> (bit & 31)) & 1))
+                    {
+                        m->stale[bit >> 5] |= 1u << (bit & 31);
+                        m->staleCount++;
+                    }
                 }
+            }
+        }
+    }
+
+    /* Changed cells that came into view since */
+    if (m->staleCount > 0)
+    {
+        int ox, oy;
+
+        for (oy = 0; oy < vh && oy < (h >> 3); oy++)
+        {
+            cy = (vy0 + oy) & ((h >> 3) - 1);
+            for (ox = 0; ox < vw && ox < (w >> 3); ox++)
+            {
+                uint32_t bit;
+
+                cx = (vx0 + ox) & ((w >> 3) - 1);
+                bit = (uint32_t)(cy * 64 + cx);
+                if (!((m->stale[bit >> 5] >> (bit & 31)) & 1))
+                    continue;
+                DrawMapCell(m, cx, cy, m->entries[cy * 64 + cx], charBase, is8bpp);
+                m->stale[bit >> 5] &= ~(1u << (bit & 31));
+                m->staleCount--;
             }
         }
     }
@@ -1303,8 +1367,8 @@ static int UpdateBgMap(int bg)
     m->banks = 0;
     m->cnt = cnt;
     m->valid = 1;
-    gPcBgMap.hofs[bg] = PcIoRead16(IO_BG0HOFS + bg * 4) & (uint16_t)(w - 1);
-    gPcBgMap.vofs[bg] = PcIoRead16(IO_BG0VOFS + bg * 4) & (uint16_t)(h - 1);
+    gPcBgMap.hofs[bg] = (uint16_t)hofs;
+    gPcBgMap.vofs[bg] = (uint16_t)vofs;
     return 1;
 }
 #endif
