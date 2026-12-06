@@ -47,9 +47,11 @@ static void PcDmaWriteRegs(int channel)
     regs[2] = (sDma[channel].count & 0xFFFF) | ((uint32_t)sDma[channel].control << 16);
 }
 
+/* Transfers to the IO registers alone (h-blank scroll waves), for the 3DS profile */
+uint32_t gPcStatIoDma, gPcStatIoDmaLast;
+
 static void PcDmaRun(int channel)
 {
-    gPcVideoWrites++;
     struct PcDmaChannel* dma = &sDma[channel];
     uint16_t control = dma->control;
     uint32_t count = dma->count & (channel == 3 ? 0xFFFF : 0x3FFF);
@@ -79,6 +81,23 @@ static void PcDmaRun(int channel)
 
     if (src == 0 || dst == 0)
         return;
+
+    /*
+     * The PPU reads the IO registers on every line: a transfer that only writes them doesn't
+     * touch what it keeps copies of (VRAM, palette, OAM), so it isn't counted as a video write
+     */
+    {
+        uintptr_t lo = dstStep < 0 ? dst - (count - 1) * (uint32_t)unit : dst;
+        uintptr_t hi = dstStep == 0 ? dst + (uint32_t)unit : lo + count * (uint32_t)unit;
+
+        if (lo >= (uintptr_t)gPcIo && hi <= (uintptr_t)gPcIo + PC_IO_SIZE)
+        {
+            gPcStatIoDma++;
+            gPcStatIoDmaLast = (uint32_t)(lo - (uintptr_t)gPcIo) | ((uint32_t)count << 16);
+        }
+        else
+            gPcVideoWrites++;
+    }
 
     /* What it writes, for the PPU's caches */
     if (dstStep > 0)

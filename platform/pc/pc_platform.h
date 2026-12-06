@@ -176,14 +176,16 @@ struct PcLineState {
     int16_t x0, x1;        /* frame columns of the GBA line (black bars outside) */
     int16_t bdX0, bdX1;    /* where the backdrop shows (the wide view's clipped margins are black) */
     int16_t margin;        /* pixels of the line left of GBA x 0 */
+    uint16_t mapHofs[4], mapVofs[4];  /* scroll of the BGs in bgMap on this line (0 for the others) */
     uint8_t bgMap;         /* BGs this line takes from their whole-map texture (bit per BG) */
 } __attribute__((aligned(4)));
 extern struct PcLineState gPcLineState[GBA_SCREEN_H];
 uint16_t* PcHostBgLayer(int bg);
 /*
  * Whole-map textures of the text BGs (w x h pixels, tiled RGBA5551, NULL if there is no memory
- * for it) and the scroll the frame's map lines use. The PPU writes them at the top of a frame:
- * PcHostBgMapBegin first waits until the GPU is done with the last frame.
+ * for it). The PPU writes them at the top of a frame: PcHostBgMapBegin first waits until the GPU
+ * is done with the last frame. Each line has its own scroll (PcLineState.mapHofs/mapVofs);
+ * gPcBgMap is the scroll at the top of the frame, the view the textures were brought up to date for.
  */
 uint16_t* PcHostBgMapTexture(int bg, int w, int h);
 void PcHostBgMapBegin(void);

@@ -876,9 +876,21 @@ uint16_t PcHostPresent(const PcPixel* frame)
             (unsigned long)(gPcStatBgLines / 300), (unsigned long)(gPcStatBgRows / 300),
             (unsigned long)gPcStatPalRebuilds);
         LOG("lineas con interrupciones o DMA por cuadro: %lu", (unsigned long)(gPcStatEventLines / 300));
+        {
+            extern uint32_t gPcStatIoDma, gPcStatIoDmaLast;
+
+            if (gPcStatIoDma != 0)
+                LOG("DMA solo a registros: %lu por cuadro (la última a 0x%03lX, %lu unidades)",
+                    (unsigned long)(gPcStatIoDma / 300), (unsigned long)(gPcStatIoDmaLast & 0xFFFF),
+                    (unsigned long)(gPcStatIoDmaLast >> 16));
+            gPcStatIoDma = 0;
+        }
         gPcStatBgLines = gPcStatBgRows = gPcStatPalRebuilds = gPcStatEventLines = 0;
         {
-            extern uint32_t gPcStatMapCells, gPcStatVramUnmarked;
+            extern uint32_t gPcStatMapCells, gPcStatVramUnmarked, gPcStatMapRows;
+
+            LOG("mapas: %lu filas revisadas una por una por cuadro", (unsigned long)(gPcStatMapRows / 300));
+            gPcStatMapRows = 0;
 
             LOG("mapas: %lu celdas redibujadas por cuadro; %lu bloques de VRAM sin marcar en 300 cuadros",
                 (unsigned long)(gPcStatMapCells / 300), (unsigned long)gPcStatVramUnmarked);

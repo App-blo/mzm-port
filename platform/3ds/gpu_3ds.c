@@ -364,8 +364,8 @@ static void PcMapQuad(const struct PcLineState* st, int bg, int x0, int y0, int 
         x1 = st->bdX1;
     if (x0 >= x1 || w == 0)
         return;
-    mx = (x0 - st->x0 - st->margin + gPcBgMap.hofs[bg]) & (w - 1);
-    my = (y0 + gPcBgMap.vofs[bg]) & (h - 1);
+    mx = (x0 - st->x0 - st->margin + st->mapHofs[bg]) & (w - 1);
+    my = (y0 + st->mapVofs[bg]) & (h - 1);
     u0 = (float)mx / w;
     v0 = 1.0f - (float)my / h;
     C3D_TexBind(0, &sBgMapTex[bg]);

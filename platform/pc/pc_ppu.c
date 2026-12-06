@@ -863,6 +863,14 @@ static void LayerOutput(int y, int xOff, int clipLeft, int clipRight, uint16_t d
     st->bdX1 = (int16_t)(xOff + c1);
     st->margin = (int16_t)sMargin;
     st->bgMap = (uint8_t)sBgMapLine;
+    for (i = 0; i < 4; i++)
+    {
+        int on = (sBgMapLine >> i) & 1;
+
+        /* An h-blank effect may scroll the BG line by line: the GPU takes each line's own */
+        st->mapHofs[i] = on ? (uint16_t)(PcIoRead16(IO_BG0HOFS + i * 4) & 0x1FF) : 0;
+        st->mapVofs[i] = on ? (uint16_t)(PcIoRead16(IO_BG0VOFS + i * 4) & 0x1FF) : 0;
+    }
 }
 
 /*
@@ -1159,7 +1167,7 @@ static int sMapLines;
 static uint32_t sMapWrites;
 static int sMapGpuWaited;
 struct PcBgMapFrame gPcBgMap;
-uint32_t gPcStatMapCells;
+uint32_t gPcStatMapCells, gPcStatMapRows;
 
 /* BGxCNT bits a map texture depends on: char base, 8bpp, screen base, size */
 #define BGCNT_MAP_BITS 0xDF8C
@@ -1242,6 +1250,9 @@ static inline int TileDirty(const uint32_t* dirty, uint32_t address, int is8bpp)
     return is8bpp && bit < PC_VRAM_SIZE / 32 && ((dirty[bit >> 5] >> (bit & 31)) & 1);
 }
 
+/* Changed tiles of an 8bpp BG (bit per tile) */
+static uint32_t sTileDirty8[1024 / 32];
+
 /* Brings BG bg's map texture up to date; 0 if the BG can't use one */
 static int UpdateBgMap(int bg)
 {
@@ -1255,6 +1266,7 @@ static int UpdateBgMap(int bg)
     int is8bpp = (cnt >> 7) & 1;
     int full, anyDirty = 0, banks, cx, cy, i;
     int hofs, vofs, vx0, vy0, vw, vh;
+    const uint32_t* tileDirty = NULL;
 
     if (m->tex == NULL || m->w != w || m->h != h)
     {
@@ -1284,6 +1296,22 @@ static int UpdateBgMap(int bg)
             anyDirty |= m->dirty[(0x10000 >> 10) + i] != 0;
     }
     banks = (int)(is8bpp ? ((m->banks >> 16) & 1 ? 0xFFFF : 0) : (m->banks & 0xFFFF));
+    if (anyDirty)
+    {
+        /* Which of the 1024 tiles changed: a bit per tile, looked up per map entry */
+        if (!is8bpp)
+            tileDirty = &m->dirty[charBase >> 10];
+        else
+        {
+            uint32_t t;
+
+            memset(sTileDirty8, 0, sizeof(sTileDirty8));
+            for (t = 0; t < 1024; t++)
+                if (TileDirty(m->dirty, charBase + t * 64, 1))
+                    sTileDirty8[t >> 5] |= 1u << (t & 31);
+            tileDirty = sTileDirty8;
+        }
+    }
     hofs = PcIoRead16(IO_BG0HOFS + bg * 4) & (uint16_t)(w - 1);
     vofs = PcIoRead16(IO_BG0VOFS + bg * 4) & (uint16_t)(h - 1);
     /* Cells this frame shows (a tile more on each side for the partial ones) */
@@ -1308,14 +1336,25 @@ static int UpdateBgMap(int bg)
             uint16_t* seen = &m->entries[cy * 64 + cx];
             int k;
 
-            if (!full && !anyDirty && !banks && PcSame32(seen, src, 64))
-                continue;
+            if (!full && !banks && PcSame32(seen, src, 64))
+            {
+                uint32_t hit = 0;
+
+                if (!anyDirty)
+                    continue;
+                /* Same entries: only a changed tile matters (an animated one, mostly) */
+                for (k = 0; k < 32; k++)
+                    hit |= tileDirty[(src[k] & 0x3FFu) >> 5] >> (src[k] & 31);
+                if (!(hit & 1))
+                    continue;
+            }
+            gPcStatMapRows++;
             for (k = 0; k < 32; k++)
             {
                 uint16_t entry = src[k];
 
                 if (full || entry != seen[k] || ((banks >> (entry >> 12)) & 1) ||
-                    (anyDirty && TileDirty(m->dirty, charBase + (entry & 0x3FFu) * (is8bpp ? 64 : 32), is8bpp)))
+                    (anyDirty && ((tileDirty[(entry & 0x3FFu) >> 5] >> (entry & 31)) & 1)))
                 {
                     int x = cx + k;
                     uint32_t bit = (uint32_t)(cy * 64 + x);
@@ -1463,6 +1502,96 @@ static void CheckVramMarks(void)
 #endif
 
 #ifdef PC_HOST_3DS
+/* Draws the changed cells out of the frame's view that line y shows with scroll (hofs, vofs) */
+static void FlushStaleLine(int bg, int y, int hofs, int vofs)
+{
+    struct BgMap* m = &sBgMap[bg];
+    uint32_t charBase = ((m->cnt >> 2) & 3) * 0x4000;
+    int is8bpp = (m->cnt >> 7) & 1;
+    int cols = m->w >> 3;
+    int cy = ((y + vofs) & (m->h - 1)) >> 3;
+    int cx0 = ((hofs - sMargin) & (m->w - 1)) >> 3;
+    int n = (sLineW + 15) >> 3;
+    int k;
+
+    for (k = 0; k < n && k < cols && m->staleCount > 0; k++)
+    {
+        int cx = (cx0 + k) & (cols - 1);
+        uint32_t bit = (uint32_t)(cy * 64 + cx);
+
+        if (!((m->stale[bit >> 5] >> (bit & 31)) & 1))
+            continue;
+        DrawMapCell(m, cx, cy, m->entries[cy * 64 + cx], charBase, is8bpp);
+        m->stale[bit >> 5] &= ~(1u << (bit & 31));
+        m->staleCount--;
+    }
+}
+
+/*
+ * Cells out of view at the top of the frame may be stale: a line scrolled away from that view
+ * (an h-blank effect) only takes the map if there are none.
+ */
+static int MapLineInView(int bg, int y)
+{
+    const struct BgMap* m = &sBgMap[bg];
+
+    /* A register DMA isn't a video write: the BG's setup is checked here, on every line */
+    if (((PcIoRead16(IO_BG0CNT + bg * 2) ^ m->cnt) & BGCNT_MAP_BITS) != 0 || BgMosaic(bg))
+    {
+        sMapLines &= ~(1 << bg);
+        return 0;
+    }
+    if (m->staleCount == 0)
+        return 1;
+    {
+        int hofs = PcIoRead16(IO_BG0HOFS + bg * 4) & (m->w - 1);
+        int vofs = PcIoRead16(IO_BG0VOFS + bg * 4) & (m->h - 1);
+
+        /* The line looks elsewhere (a scroll wave): the cells it shows come up to date */
+        if (hofs != gPcBgMap.hofs[bg] || vofs != gPcBgMap.vofs[bg])
+            FlushStaleLine(bg, y, hofs, vofs);
+    }
+    return 1;
+}
+
+/* VRAM [start, end) marked since the top of the frame (1 KB granularity: the ranges are aligned) */
+static int VramMarkedSinceTop(uint32_t start, uint32_t end)
+{
+    uint32_t i;
+
+    for (i = start >> 10; i < (end >> 10); i++)
+    {
+        /* Past the end of VRAM: its mirror */
+        uint32_t w = i < PC_VRAM_DIRTY_WORDS ? i : (0x10000 >> 10) + (i - PC_VRAM_DIRTY_WORDS) % (0x8000 >> 10);
+
+        if (gPcVramDirty[w] != 0)
+            return 1;
+    }
+    return 0;
+}
+
+/*
+ * Something ran in the middle of the frame (an h-blank DMA or interrupt): the map texture still
+ * holds if what it was drawn from is unchanged. Scroll changes are fine, the lines carry their own.
+ */
+static int BgMapStillValid(int bg)
+{
+    const struct BgMap* m = &sBgMap[bg];
+    uint16_t cnt = PcIoRead16(IO_BG0CNT + bg * 2);
+    int is8bpp = (cnt >> 7) & 1;
+    int size = (cnt >> 14) & 3;
+    uint32_t charBase = ((cnt >> 2) & 3) * 0x4000;
+    uint32_t screenBase = ((cnt >> 8) & 0x1F) * 0x800;
+
+    if (((m->cnt ^ cnt) & BGCNT_MAP_BITS) != 0 || BgMosaic(bg))
+        return 0;
+    if (m->banks & (is8bpp ? (1u << 16) : 0xFFFFu))
+        return 0;
+    if (VramMarkedSinceTop(charBase, charBase + (is8bpp ? 0x10000u : 0x8000u)))
+        return 0;
+    return !VramMarkedSinceTop(screenBase, screenBase + (0x800u << (size == 3 ? 2 : size ? 1 : 0)));
+}
+
 /* Top of a frame: the maps take note of what changed, then the ones this frame shows are updated */
 static void UpdateBgMaps(uint16_t dispcnt)
 {
@@ -1474,6 +1603,7 @@ static void UpdateBgMaps(uint16_t dispcnt)
         for (w = 0; w < PC_VRAM_DIRTY_WORDS; w++)
             sBgMap[i].dirty[w] |= gPcVramDirty[w];
     memset(gPcVramDirty, 0, sizeof(gPcVramDirty));
+    PC_PROF_PPU("mapas marcas");
 
     sMapLines = 0;
     sMapGpuWaited = 0;
@@ -1594,11 +1724,19 @@ static void RenderLine(int y, PcPixel* dst, int xOff, int clipLeft, int clipRigh
         /* A new frame: VRAM may have changed since the blocks of this layer set were drawn */
         InvalidateBgBlocks();
         UpdateBgPalette(0);
+        PC_PROF_PPU("mapas paleta");
         UpdateBgMaps(dispcnt);
         PC_PROF_PPU("ppu mapas");
     }
     else if (sMapLines != 0 && gPcVideoWrites != sMapWrites)
-        sMapLines = 0;
+    {
+        /* The palette first: a change there shows in the maps' banks */
+        UpdateBgPalette(y);
+        sMapWrites = gPcVideoWrites;
+        for (i = 0; i < 4; i++)
+            if (((sMapLines >> i) & 1) && !BgMapStillValid(i))
+                sMapLines &= ~(1 << i);
+    }
 #elif defined(MZM_VRAM_CHECK)
     if (y == 0)
     {
@@ -1643,7 +1781,7 @@ static void RenderLine(int y, PcPixel* dst, int xOff, int clipLeft, int clipRigh
             continue;
 
 #ifdef PC_HOST_3DS
-        if ((sMapLines >> i) & 1)
+        if (((sMapLines >> i) & 1) && MapLineInView(i, y))
         {
             /* From the BG's map texture */
             sBgMapLine |= 1 << i;
