@@ -16,7 +16,7 @@
 #include "log_3ds.h"
 
 #define LOG_BUF_SIZE (32 * 1024)
-#define LOG_LINE_MAX 512
+#define LOG_LINE_MAX 1024
 #define LOG_STACK (16 * 1024)
 
 static FILE* sLog;
@@ -146,7 +146,7 @@ void LogPrintf(const char* fmt, ...)
 
 /* ---------------------------------------------------------------- Frame profile */
 
-#define PROF_SLOTS 16
+#define PROF_SLOTS 24
 /* Frames per log line: every 5 seconds */
 #define PROF_PERIOD 300
 #define TICKS_PER_MS (SYSCLOCK_ARM11 / 1000.0)
@@ -189,7 +189,7 @@ void PcProfFrame(void)
     u64 t = svcGetSystemTick();
     u64 total = 0;
     int i, len;
-    char line[400];
+    char line[900];
 
     if (sFrameStart != 0)
     {
