@@ -23,6 +23,15 @@ extern uint8_t gPcIwram[PC_IWRAM_SIZE];
 extern uint8_t gPcIo[PC_IO_SIZE];
 extern uint8_t gPcPalram[PC_PALRAM_SIZE];
 extern uint8_t gPcVram[PC_VRAM_SIZE];
+/*
+ * VRAM written since the PPU last looked, one bit per 32 bytes (a 4bpp tile). DMA, the BIOS
+ * copies and the decompressor mark what they write; game code that writes VRAM through a pointer
+ * does not (the 3DS PPU compares the tilemaps itself and checks the rest a slice per frame).
+ */
+#define PC_VRAM_DIRTY_WORDS (PC_VRAM_SIZE / 32 / 32)
+extern uint32_t gPcVramDirty[PC_VRAM_DIRTY_WORDS];
+void PcVramTouch(const volatile void* dst, uint32_t bytes);
+void PcVramTouchAll(void);
 extern uint8_t gPcOam[PC_OAM_SIZE];
 extern uint8_t gPcSram[PC_SRAM_SIZE];
 
@@ -30,6 +39,24 @@ extern uint8_t gPcSram[PC_SRAM_SIZE];
 static inline uint16_t PcIoRead16(uint32_t offset) { return *(uint16_t*)(gPcIo + offset); }
 static inline uint32_t PcIoRead32(uint32_t offset) { return *(uint32_t*)(gPcIo + offset); }
 static inline void PcIoWrite16(uint32_t offset, uint16_t value) { *(uint16_t*)(gPcIo + offset) = value; }
+
+/*
+ * memcmp(a, b, size) == 0 for 4-aligned buffers whose size is a multiple of 4, a word at a time
+ * (newlib's memcmp on the 3DS goes byte by byte)
+ */
+static inline int PcSame32(const void* a, const void* b, unsigned size)
+{
+    const uint32_t* pa = (const uint32_t*)a;
+    const uint32_t* pb = (const uint32_t*)b;
+    const uint32_t* end = pa + size / 4;
+
+    for (; pa < end; pa += 4, pb += 4)
+    {
+        if ((pa[0] ^ pb[0]) | (pa[1] ^ pb[1]) | (pa[2] ^ pb[2]) | (pa[3] ^ pb[3]))
+            return 0;
+    }
+    return 1;
+}
 
 #define IO_DISPCNT   0x000
 #define IO_DISPSTAT  0x004
@@ -65,6 +92,8 @@ static inline void PcIoWrite16(uint32_t offset, uint16_t value) { *(uint16_t*)(g
 /* ---- Widescreen (pc_main.c) ---- */
 /* Widest output line the renderer supports */
 #define PC_MAX_SCREEN_W 400
+/* 3DS, image enlarged 1.5x: 264 pixels wide (12 per side) fill the 400 of the top screen */
+#define PC_3DS_SCALED_MARGIN 12
 /* Output width: 240 plus the configured margin on both sides */
 extern int gPcScreenW;
 /* Configured margin on each side, in pixels (0 = widescreen off) */
@@ -106,12 +135,109 @@ void PcDmaOnVBlank(void);
 void PcDmaOnHBlank(void);
 
 /* ---- PPU (pc_ppu.c) ---- */
-/* Renders one scanline of the current GBA state into dst (ABGR8888, 240 pixels) */
-void PcPpuRenderLine(int y, uint32_t* dst);
+/*
+ * A pixel of the finished frame: ABGR8888 on the PC, RGB565 on the 3DS (the GPU format, so the
+ * frame goes to the screen without converting it)
+ */
+#ifdef PC_HOST_3DS
+typedef uint16_t PcPixel;
+#define PC_PIXEL_BLACK ((PcPixel)0x0000)
+#define PC_PIXEL_WHITE ((PcPixel)0xFFFF)
+/* GBA 0BBBBBGGGGGRRRRR -> RRRRRGGGGGGBBBBB */
+static inline PcPixel PcPixelFromGba(uint16_t c)
+{
+    return (PcPixel)(((c & 0x1F) << 11) | ((c & 0x3E0) << 1) | ((c >> 4) & 0x20) | ((c >> 10) & 0x1F));
+}
+/* Frame rows are this many pixels apart: the width of the GPU texture (platform/3ds) */
+#define PC_FRAME_PITCH 512
+/* The frame, in memory the GPU can read */
+PcPixel* PcHostFrameBuffer(void);
+
+/*
+ * 3DS: the PPU does not compose the layers. It draws each BG into its own texture (RGBA5551) and
+ * the sprites into another (RGBA8, the alpha tells the sprite's priority and whether it is
+ * semi-transparent), and keeps the state of every line; the GPU stacks the layers
+ * (platform/3ds/gpu_3ds.c). The textures are PC_FRAME_PITCH x 256, in the GPU's tiled layout:
+ * pixel (x, y) is at PcHostTexRow(y) + PcHostTexCol(x).
+ */
+#define PC_OBJ_ALPHA(priority, semi) (0x80 + (priority) * 0x10 + ((semi) ? 0x08 : 0))
+struct PcLineState {
+    uint8_t forcedBlank;
+    uint8_t bgOn;          /* BGs drawn into their texture on this line (bit per BG) */
+    uint8_t objOn;
+    uint8_t objPrioMask;   /* sprite priorities on this line, bit 4 + p: semi-transparent ones */
+    uint8_t bgPriority[4];
+    uint16_t bldcnt;
+    uint8_t eva, evb, evy;
+    uint8_t windows;       /* DISPCNT bits 13-15 */
+    uint8_t win0In, win1In;  /* the line is inside the window's vertical range */
+    uint16_t winin, winout, win0h, win1h;
+    uint16_t backdrop;     /* GBA color */
+    int16_t x0, x1;        /* frame columns of the GBA line (black bars outside) */
+    int16_t bdX0, bdX1;    /* where the backdrop shows (the wide view's clipped margins are black) */
+    int16_t margin;        /* pixels of the line left of GBA x 0 */
+    uint8_t bgMap;         /* BGs this line takes from their whole-map texture (bit per BG) */
+} __attribute__((aligned(4)));
+extern struct PcLineState gPcLineState[GBA_SCREEN_H];
+uint16_t* PcHostBgLayer(int bg);
+/*
+ * Whole-map textures of the text BGs (w x h pixels, tiled RGBA5551, NULL if there is no memory
+ * for it) and the scroll the frame's map lines use. The PPU writes them at the top of a frame:
+ * PcHostBgMapBegin first waits until the GPU is done with the last frame.
+ */
+uint16_t* PcHostBgMapTexture(int bg, int w, int h);
+void PcHostBgMapBegin(void);
+struct PcBgMapFrame {
+    uint16_t hofs[4], vofs[4];
+};
+extern struct PcBgMapFrame gPcBgMap;
+uint32_t* PcHostObjLayer(void);
+/* Which of the two layer sets PcHostBgLayer / PcHostObjLayer give this frame */
+extern int gPcLayerBuffer;
+/* Before the first line of a frame: waits until the GPU is done with the layer textures */
+void PcHostFrameStart(void);
+#else
+typedef uint32_t PcPixel;
+#define PC_PIXEL_BLACK ((PcPixel)0xFF000000)
+#define PC_PIXEL_WHITE ((PcPixel)0xFFFFFFFF)
+static inline PcPixel PcPixelFromGba(uint16_t c)
+{
+    uint32_t r = c & 0x1F;
+    uint32_t g = (c >> 5) & 0x1F;
+    uint32_t b = (c >> 10) & 0x1F;
+
+    r = (r << 3) | (r >> 2);
+    g = (g << 3) | (g >> 2);
+    b = (b << 3) | (b >> 2);
+    return 0xFF000000 | (b << 16) | (g << 8) | r;
+}
+#define PC_FRAME_PITCH gPcScreenW
+#endif
+/* Renders one scanline of the current GBA state into dst (gPcScreenW pixels) */
+void PcPpuRenderLine(int y, PcPixel* dst);
+/*
+ * Counts what can change video memory while the screen is drawn (interrupt handlers, DMA): the
+ * PPU compares the palette and OAM with its copies only when it moved since the last line
+ */
+extern uint32_t gPcVideoWrites;
 
 /* ---- Sound output (pc_audio.c) ---- */
 /* Mixes one frame of audio and queues it on the host */
 void PcAudioFrame(void);
+
+/* ---- Frame profile (3DS: platform/3ds/log_3ds.c, written to the log) ---- */
+#ifdef PC_HOST_3DS
+void PcProfMark(const char* name);
+void PcProfFrame(void);
+#define PC_PROF_MARK(name) PcProfMark(name)
+#define PC_PROF_FRAME() PcProfFrame()
+#else
+#define PC_PROF_MARK(name) ((void)0)
+#define PC_PROF_FRAME() ((void)0)
+#endif
+
+/* 3DS: turns the song data's relative pointers into addresses (pc_sound_engine.c), returns how many */
+uint32_t PcSoundFixPointers(void);
 
 /* ---- Frame driver (pc_main.c) ---- */
 void PcRunFrame(void);
@@ -148,6 +274,7 @@ enum PcFilter {
 
 struct PcConfig {
     int wideMargin;       /* widescreen pixels per side, 0 = off */
+    int scale;            /* 3DS: 1 = the image is enlarged 1.5x to fill the screen, 0 = 1:1 */
     int filter;           /* enum PcFilter */
     int colorCorrection;  /* reproduce the colors of the GBA's LCD */
     int fullscreen;       /* 0 = window, 1 = fullscreen */
@@ -241,7 +368,7 @@ int PcHostInit(void);
 /* Folder of the executable with a trailing separator, or "" */
 const char* PcHostBaseDir(void);
 /* Presents a finished 240x160 frame, returns the GBA key state (1 = pressed) */
-uint16_t PcHostPresent(const uint32_t* frame);
+uint16_t PcHostPresent(const PcPixel* frame);
 /* Queues interleaved stereo 16-bit samples at 48 kHz */
 void PcHostQueueAudio(const int16_t* samples, int frames);
 int PcHostShouldQuit(void);

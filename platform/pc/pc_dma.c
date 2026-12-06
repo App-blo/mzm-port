@@ -49,6 +49,7 @@ static void PcDmaWriteRegs(int channel)
 
 static void PcDmaRun(int channel)
 {
+    gPcVideoWrites++;
     struct PcDmaChannel* dma = &sDma[channel];
     uint16_t control = dma->control;
     uint32_t count = dma->count & (channel == 3 ? 0xFFFF : 0x3FFF);
@@ -78,6 +79,14 @@ static void PcDmaRun(int channel)
 
     if (src == 0 || dst == 0)
         return;
+
+    /* What it writes, for the PPU's caches */
+    if (dstStep > 0)
+        PcVramTouch((void*)dst, count * (uint32_t)unit);
+    else if (dstStep < 0)
+        PcVramTouch((void*)(dst - (count - 1) * (uint32_t)unit), count * (uint32_t)unit);
+    else
+        PcVramTouch((void*)dst, (uint32_t)unit);
 
     if (unit == 4)
     {
@@ -172,6 +181,7 @@ void DmaTransfer(uint8_t channel, const void* src, void* dst, uint32_t len, uint
 {
     (void)channel;
     (void)bitSize;
+    PcVramTouch(dst, len);
     memmove(dst, src, len);
 }
 
@@ -180,6 +190,7 @@ void BitFill(uint8_t channel, uint32_t value, void* dst, uint32_t len, uint8_t b
     uint32_t i;
     (void)channel;
 
+    PcVramTouch(dst, len);
     if (bitSize == 32)
     {
         uint32_t* d = (uint32_t*)dst;

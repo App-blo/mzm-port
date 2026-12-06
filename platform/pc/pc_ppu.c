@@ -14,6 +14,23 @@
  */
 #include <string.h>
 #include "pc_platform.h"
+#ifdef PC_HOST_3DS
+#include "log_3ds.h"
+#define PPU_LOG(...) LOG(__VA_ARGS__)
+#else
+#include <stdio.h>
+#define PPU_LOG(...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
+#endif
+
+/*
+ * Per-line profile of the PPU stages (3DS, MZM_PROF_PPU): about a thousand marks per frame, each
+ * a system call, so only in builds made to measure
+ */
+#ifdef MZM_PROF_PPU
+#define PC_PROF_PPU(name) PC_PROF_MARK(name)
+#else
+#define PC_PROF_PPU(name) ((void)0)
+#endif
 
 #define LAYER_BG0 0
 #define LAYER_OBJ 4
@@ -29,7 +46,17 @@ static uint8_t sObjSemi[PC_MAX_SCREEN_W];
 static uint8_t sObjWindow[PC_MAX_SCREEN_W];
 /* The sprite pixel comes from a HUD slot / the final pixel is a HUD pixel */
 static uint8_t sObjHud[PC_MAX_SCREEN_W];
-static uint8_t sTopIsHud[PC_MAX_SCREEN_W];
+/* The two topmost visible colors of each pixel and their layers (LAYER_*) */
+static uint16_t sTopColor[PC_MAX_SCREEN_W];
+static uint16_t sSecondColor[PC_MAX_SCREEN_W];
+static uint8_t sTopLayer[PC_MAX_SCREEN_W];
+static uint8_t sSecondLayer[PC_MAX_SCREEN_W];
+/* A semi-transparent sprite pixel is on the current line */
+static int sAnySemi;
+/* Sprite pixels on the current line: priorities present (bit per priority) and x range */
+static int sObjPrioMask;
+static int sObjMinX;
+static int sObjMaxX;
 static uint8_t sWindowMask[PC_MAX_SCREEN_W];
 
 /* Pixels drawn left of screen x 0 on the current line, and the line width */
@@ -54,15 +81,29 @@ static inline uint16_t Pal(int index)
     return *(uint16_t*)(gPcPalram + index * 2) & 0x7FFF;
 }
 
+/*
+ * VRAM is 96 KB in a 128 KB window: 0x18000-0x1FFFF mirrors 0x10000-0x17FFF. No '%': the 3DS
+ * has no divide instruction, and these run for every pixel.
+ */
+static inline uint32_t VramMirror(uint32_t offset)
+{
+    offset &= 0x1FFFF;
+    return offset >= PC_VRAM_SIZE ? offset - 0x8000 : offset;
+}
+
 static inline uint8_t Vram8(uint32_t offset)
 {
-    return gPcVram[offset % PC_VRAM_SIZE];
+    return gPcVram[VramMirror(offset)];
 }
 
 static inline uint16_t Vram16(uint32_t offset)
 {
-    offset %= PC_VRAM_SIZE;
-    return *(uint16_t*)(gPcVram + (offset & ~1u));
+    return *(uint16_t*)(gPcVram + (VramMirror(offset) & ~1u));
+}
+
+static inline uint32_t Vram32(uint32_t offset)
+{
+    return *(uint32_t*)(gPcVram + (VramMirror(offset) & ~3u));
 }
 
 static inline int32_t SignExtend28(uint32_t value)
@@ -110,6 +151,7 @@ static void ApplyBgMosaicH(int bg)
 
 /* ---------------------------------------------------------------- Backgrounds */
 
+/* Tile by tile: the map entry and the tile row are read once for up to 8 pixels */
 static void RenderTextBg(int bg, int y)
 {
     uint16_t cnt = PcIoRead16(IO_BG0CNT + bg * 2);
@@ -122,43 +164,79 @@ static void RenderTextBg(int bg, int y)
     int hofs = PcIoRead16(IO_BG0HOFS + bg * 4) & 0x1FF;
     int vofs = PcIoRead16(IO_BG0VOFS + bg * 4) & 0x1FF;
     int py = (y - BgMosaicLines(bg, y) + vofs) & (height - 1);
+    uint32_t rowBase = screenBase + ((py & 255) >> 3) * 64;
+    const uint16_t* pal = (const uint16_t*)gPcPalram;
     uint16_t* out = sBgLine[bg];
-    int x;
+    int x = 0;
 
-    for (x = 0; x < sLineW; x++)
+    if (py >= 256)
+        rowBase += (width == 512) ? 0x1000 : 0x800;
+
+    while (x < sLineW)
     {
         int px = (x - sMargin + hofs) & (width - 1);
-        uint32_t block = 0;
-        uint32_t entryOffset;
+        int first = px & 7;
+        int run = 8 - first;
+        uint32_t entryOffset = rowBase + ((px & 255) >> 3) * 2;
         uint16_t entry;
-        int tile, tx, ty, colorIndex;
+        int tile, ty, hflip, k;
 
         if (px >= 256)
-            block += 1;
-        if (py >= 256)
-            block += (width == 512) ? 2 : 1;
+            entryOffset += 0x800;
+        if (run > sLineW - x)
+            run = sLineW - x;
 
-        entryOffset = screenBase + block * 0x800 + (((py & 255) >> 3) * 32 + ((px & 255) >> 3)) * 2;
         entry = Vram16(entryOffset);
-
         tile = entry & 0x3FF;
-        tx = px & 7;
+        hflip = (entry >> 10) & 1;
         ty = py & 7;
-        if (entry & (1 << 10))
-            tx = 7 - tx;
         if (entry & (1 << 11))
             ty = 7 - ty;
 
         if (is8bpp)
         {
-            colorIndex = Vram8(charBase + tile * 64 + ty * 8 + tx);
-            out[x] = colorIndex ? (Pal(colorIndex) | PIXEL_OPAQUE) : 0;
+            uint32_t rowOffset = charBase + tile * 64 + ty * 8;
+            uint32_t lo = Vram32(rowOffset);
+            uint32_t hi = Vram32(rowOffset + 4);
+
+            if ((lo | hi) == 0)
+            {
+                memset(&out[x], 0, (size_t)run * sizeof(out[0]));
+                x += run;
+                continue;
+            }
+            for (k = 0; k < run; k++)
+            {
+                int tx = first + k;
+                int colorIndex;
+
+                if (hflip)
+                    tx = 7 - tx;
+                colorIndex = ((tx < 4 ? lo : hi) >> ((tx & 3) * 8)) & 0xFF;
+                out[x++] = colorIndex ? ((pal[colorIndex] & 0x7FFF) | PIXEL_OPAQUE) : 0;
+            }
         }
         else
         {
-            uint8_t byte = Vram8(charBase + tile * 32 + ty * 4 + tx / 2);
-            colorIndex = (tx & 1) ? (byte >> 4) : (byte & 0xF);
-            out[x] = colorIndex ? (Pal((entry >> 12) * 16 + colorIndex) | PIXEL_OPAQUE) : 0;
+            uint32_t row = Vram32(charBase + tile * 32 + ty * 4);
+            const uint16_t* tilePal = pal + (entry >> 12) * 16;
+
+            if (row == 0)
+            {
+                memset(&out[x], 0, (size_t)run * sizeof(out[0]));
+                x += run;
+                continue;
+            }
+            for (k = 0; k < run; k++)
+            {
+                int tx = first + k;
+                int colorIndex;
+
+                if (hflip)
+                    tx = 7 - tx;
+                colorIndex = (row >> (tx * 4)) & 0xF;
+                out[x++] = colorIndex ? ((tilePal[colorIndex] & 0x7FFF) | PIXEL_OPAQUE) : 0;
+            }
         }
     }
 }
@@ -238,22 +316,129 @@ static void RenderBitmapBg(int mode, int y)
 
 /* ---------------------------------------------------------------- Sprites */
 
+#ifdef PC_HOST_3DS
+extern int gPcPpuCpuCompose;
+static inline uint32_t ToRgba8(uint16_t c, uint32_t alpha);
+/*
+ * 3DS: the line's sprites as the GPU's texels (color and PC_OBJ_ALPHA code, 0 = nothing), and
+ * the OBJ palette in that format. LayerOutput copies the texels and clears what it copied.
+ */
+static uint32_t sObjTexLine[PC_MAX_SCREEN_W];
+static uint32_t sObjPal8[256];
+
+/* Lower OAM index wins on equal priority, so only replace with strictly better priority */
+static inline void PutObjTexel(int screenX, uint32_t color, uint32_t code, int priority, int index)
+{
+    uint32_t old = sObjTexLine[screenX];
+
+    if (old != 0 && (int)((old >> 4) & 3) <= priority)
+        return;
+    sObjTexLine[screenX] = color | code;
+    sObjHud[screenX] = index < gPcHudOamCount;
+}
+#endif
+
 static const uint8_t sObjSizes[3][4][2] = {
     { { 8, 8 }, { 16, 16 }, { 32, 32 }, { 64, 64 } }, /* square */
     { { 16, 8 }, { 32, 8 }, { 32, 16 }, { 64, 32 } }, /* horizontal */
     { { 8, 16 }, { 8, 32 }, { 16, 32 }, { 32, 64 } }, /* vertical */
 };
 
+/* Puts one sprite pixel (screenX already includes the margin) */
+static inline void PutObjPixel(int screenX, uint16_t color, int priority, int objMode, int index)
+{
+    if (objMode == 2)
+    {
+        sObjWindow[screenX] = 1;
+        return;
+    }
+
+    /* Lower OAM index wins on equal priority, so only replace with strictly better priority */
+    if ((sObjLine[screenX] & PIXEL_OPAQUE) && sObjPrio[screenX] <= priority)
+        return;
+
+    sObjLine[screenX] = color | PIXEL_OPAQUE;
+    sObjPrio[screenX] = (uint8_t)priority;
+    sObjSemi[screenX] = objMode == 1;
+    sAnySemi |= objMode == 1;
+    /* Bit p: a sprite of priority p; bit 4 + p: a semi-transparent one */
+    sObjPrioMask |= (1 << priority) | (objMode == 1 ? 0x10 << priority : 0);
+    if (screenX < sObjMinX)
+        sObjMinX = screenX;
+    if (screenX > sObjMaxX)
+        sObjMaxX = screenX;
+    sObjHud[screenX] = index < gPcHudOamCount;
+}
+
+/*
+ * Sprites on each line, in OAM order, rebuilt whenever OAM changes: looking at the 128 entries
+ * on every line cost more than drawing the sprites
+ */
+static uint8_t sOamCopy[128 * 8] __attribute__((aligned(4)));
+static uint8_t sLineSprites[GBA_SCREEN_H][128];
+static uint8_t sLineSpriteCount[GBA_SCREEN_H];
+static int sLineSpritesValid;
+static uint32_t sOamCheckedWrites;
+
+static void BuildLineSprites(void)
+{
+    int i, k;
+
+    memset(sLineSpriteCount, 0, sizeof(sLineSpriteCount));
+    for (i = 0; i < 128; i++)
+    {
+        const uint16_t* oam = (const uint16_t*)(gPcOam + i * 8);
+        int affine = (oam[0] >> 8) & 1;
+        int doubleSize = (oam[0] >> 9) & 1;
+        int shape = (oam[0] >> 14) & 3;
+        int boundH, sy;
+
+        if ((!affine && doubleSize) || shape == 3 || ((oam[0] >> 10) & 3) == 3)
+            continue;
+        boundH = sObjSizes[shape][(oam[1] >> 14) & 3][1] << (affine && doubleSize);
+        sy = oam[0] & 0xFF;
+        for (k = 0; k < boundH; k++)
+        {
+            int line = (sy + k) & 0xFF;
+
+            if (line < GBA_SCREEN_H)
+                sLineSprites[line][sLineSpriteCount[line]++] = (uint8_t)i;
+        }
+    }
+}
+
 static void RenderSprites(int y)
 {
     uint16_t dispcnt = PcIoRead16(IO_DISPCNT);
     int mapping1D = (dispcnt >> 6) & 1;
     int bitmapMode = (dispcnt & 7) >= 3;
-    int i;
+    int n, i;
 
-    for (i = 0; i < 128; i++)
+    /*
+     * OAM changes between frames, or mid-frame only from an interrupt handler or DMA: comparing
+     * 1 KB of OAM on every line cost more than drawing the sprites (the 2DS reads memory slowly)
+     */
+    if (y == 0 || gPcVideoWrites != sOamCheckedWrites)
     {
-        uint16_t* oam = (uint16_t*)(gPcOam + i * 8);
+        sOamCheckedWrites = gPcVideoWrites;
+        if (sLineSpritesValid && PcSame32(sOamCopy, gPcOam, sizeof(sOamCopy)))
+            goto oamSame;
+        sLineSpritesValid = 0;
+    }
+    if (!sLineSpritesValid)
+    {
+        memcpy(sOamCopy, gPcOam, sizeof(sOamCopy));
+        BuildLineSprites();
+        sLineSpritesValid = 1;
+    }
+oamSame:
+
+    for (n = 0; n < sLineSpriteCount[y]; n++)
+    {
+        uint16_t* oam;
+
+        i = sLineSprites[y][n];
+        oam = (uint16_t*)(gPcOam + i * 8);
         uint16_t attr0 = oam[0];
         uint16_t attr1 = oam[1];
         uint16_t attr2 = oam[2];
@@ -271,7 +456,10 @@ static void RenderSprites(int y)
         int16_t pa = 0x100, pb = 0, pc = 0, pd = 0x100;
         int mosaic = (attr0 >> 12) & 1;
         int mosaicH = mosaic ? MosaicObjH() : 1;
-        int x;
+        int x, xStart, xEnd;
+#ifdef PC_HOST_3DS
+        uint32_t code;
+#endif
 
         if (!affine && doubleSize)
             continue; /* disabled */
@@ -313,7 +501,76 @@ static void RenderSprites(int y)
             pd = (int16_t)params[15];
         }
 
-        for (x = 0; x < boundW; x++)
+        /* Columns of the sprite inside the line */
+        xStart = -sMargin - sx;
+        if (xStart < 0)
+            xStart = 0;
+        xEnd = GBA_SCREEN_W + sMargin - sx;
+        if (xEnd > boundW)
+            xEnd = boundW;
+        if (xStart >= xEnd)
+            continue;
+
+#ifdef PC_HOST_3DS
+        /* The sprite's columns and kind, once for all its pixels (the GPU skips empty texels) */
+        if (objMode == 2)
+        {
+            /* The sprite window only matters to the debug composition on the CPU */
+            if (!gPcPpuCpuCompose)
+                continue;
+        }
+        else
+        {
+            int fx0 = sx + xStart + sMargin, fx1 = sx + xEnd - 1 + sMargin;
+
+            if (fx0 < sObjMinX)
+                sObjMinX = fx0;
+            if (fx1 > sObjMaxX)
+                sObjMaxX = fx1;
+            sObjPrioMask |= (1 << priority) | (objMode == 1 ? 0x10 << priority : 0);
+            sAnySemi |= objMode == 1;
+        }
+        code = PC_OBJ_ALPHA(priority, objMode == 1);
+#endif
+
+        /* Regular 4bpp sprite without mosaic (most of them): one tile row read per 8 pixels */
+        if (!affine && !is8bpp && mosaicH <= 1)
+        {
+            int hflip = (attr1 >> 12) & 1;
+            int texY = (attr1 & (1 << 13)) ? (height - 1 - lineInSprite) : lineInSprite;
+            int tileRow = tileBase + (texY >> 3) * (mapping1D ? (width >> 3) : 32);
+            const uint16_t* objPal = (const uint16_t*)gPcPalram + 256 + palette * 16;
+#ifdef PC_HOST_3DS
+            const uint32_t* objPal8 = sObjPal8 + palette * 16;
+#endif
+            uint32_t rowData = 0;
+            int lastTile = -1;
+
+            for (x = xStart; x < xEnd; x++)
+            {
+                int texX = hflip ? (width - 1 - x) : x;
+                int tile = tileRow + (texX >> 3);
+                int colorIndex;
+
+                if (tile != lastTile)
+                {
+                    rowData = Vram32(0x10000 + (tile & 0x3FF) * 32 + (texY & 7) * 4);
+                    lastTile = tile;
+                }
+                colorIndex = (rowData >> ((texX & 7) * 4)) & 0xF;
+                if (colorIndex == 0)
+                    continue;
+#ifdef PC_HOST_3DS
+                if (objMode != 2)
+                    PutObjTexel(sx + x + sMargin, objPal8[colorIndex], code, priority, i);
+                if (gPcPpuCpuCompose)
+#endif
+                    PutObjPixel(sx + x + sMargin, objPal[colorIndex] & 0x7FFF, priority, objMode, i);
+            }
+            continue;
+        }
+
+        for (x = xStart; x < xEnd; x++)
         {
             int screenX = sx + x;
             int texX, texY, tile, colorIndex;
@@ -371,22 +628,12 @@ static void RenderSprites(int y)
                 color = Pal(256 + palette * 16 + colorIndex);
             }
 
-            screenX += sMargin;
-
-            if (objMode == 2)
-            {
-                sObjWindow[screenX] = 1;
-                continue;
-            }
-
-            /* Lower OAM index wins on equal priority, so only replace with strictly better priority */
-            if ((sObjLine[screenX] & PIXEL_OPAQUE) && sObjPrio[screenX] <= priority)
-                continue;
-
-            sObjLine[screenX] = color | PIXEL_OPAQUE;
-            sObjPrio[screenX] = (uint8_t)priority;
-            sObjSemi[screenX] = objMode == 1;
-            sObjHud[screenX] = i < gPcHudOamCount;
+#ifdef PC_HOST_3DS
+            if (objMode != 2)
+                PutObjTexel(screenX + sMargin, ToRgba8(color, 0), code, priority, i);
+            if (gPcPpuCpuCompose)
+#endif
+                PutObjPixel(screenX + sMargin, color, priority, objMode, i);
         }
     }
 }
@@ -469,19 +716,729 @@ static void ComputeWindows(int y)
     }
 }
 
-/* ---------------------------------------------------------------- Composition */
+/* ---------------------------------------------------------------- 3DS layers */
 
-static inline uint32_t ToRgba(uint16_t c)
+#ifdef PC_HOST_3DS
+struct PcLineState gPcLineState[GBA_SCREEN_H];
+/* 3DS debug: also compose the frame on the CPU (dumps) */
+int gPcPpuCpuCompose;
+/* BGs of this line written straight into their textures */
+static int sBgDirect;
+/* BGs this line takes from their whole-map texture */
+static int sBgMapLine;
+/* Frame columns written into the sprite texture on each line, last frame */
+static int16_t sObjTexMinSet[2][GBA_SCREEN_H];
+static int16_t sObjTexMaxSet[2][GBA_SCREEN_H] = { [0 ... 1] = { [0 ... GBA_SCREEN_H - 1] = -1 } };
+
+/* GBA 0BBBBBGGGGGRRRRR plus PIXEL_OPAQUE -> RGBA5551 (alpha set when opaque) */
+static inline uint16_t ToRgba5551(uint16_t c)
 {
-    uint32_t r = c & 0x1F;
-    uint32_t g = (c >> 5) & 0x1F;
-    uint32_t b = (c >> 10) & 0x1F;
+    return (uint16_t)(((c & 0x1F) << 11) | ((c & 0x3E0) << 1) | ((c >> 9) & 0x3E) | (c >> 15));
+}
+
+/* GBA color -> RGBA8 texel (0xRRGGBBAA) */
+static inline uint32_t ToRgba8(uint16_t c, uint32_t alpha)
+{
+    uint32_t r = c & 0x1F, g = (c >> 5) & 0x1F, b = (c >> 10) & 0x1F;
 
     r = (r << 3) | (r >> 2);
     g = (g << 3) | (g >> 2);
     b = (b << 3) | (b >> 2);
-    return 0xFF000000 | (b << 16) | (g << 8) | r;
+    return (r << 24) | (g << 16) | (b << 8) | alpha;
 }
+
+static int WindowInY(int y, uint32_t ioV)
+{
+    uint16_t v = PcIoRead16(ioV);
+    return InRange(y, v >> 8, v & 0xFF, GBA_SCREEN_H);
+}
+
+/*
+ * Writes the line's layers into the GPU textures and keeps the line's state. Line pixel x is
+ * frame column xOff + x. Past the clip columns (the wide view's margins outside the room) only
+ * the HUD sprites show, over black.
+ */
+static void LayerOutput(int y, int xOff, int clipLeft, int clipRight, uint16_t dispcnt, const int* bgEnabled,
+    const int* bgPriority, uint16_t bldcnt, int eva, int evb, int evy)
+{
+    struct PcLineState* st = &gPcLineState[y];
+    /* The layers are linear, PC_FRAME_PITCH pixels per row: the GPU tiles them itself */
+    uint32_t row = (uint32_t)y * PC_FRAME_PITCH + (uint32_t)xOff;
+    int c0 = clipLeft + sMargin, c1 = clipRight + sMargin;
+    int i, x;
+
+    /* Whole struct, padding included: lines are compared with memcmp */
+    memset(st, 0, sizeof(*st));
+    if (c0 < 0) c0 = 0;
+    if (c0 > sLineW) c0 = sLineW;
+    if (c1 < c0) c1 = c0;
+    if (c1 > sLineW) c1 = sLineW;
+
+    st->bgOn = 0;
+    for (i = 0; i < 4; i++)
+    {
+        uint16_t* tex;
+        const uint16_t* line = sBgLine[i];
+
+        st->bgPriority[i] = (uint8_t)bgPriority[i];
+        if (!bgEnabled[i])
+            continue;
+        st->bgOn |= 1 << i;
+        if ((sBgMapLine >> i) & 1)
+            continue;
+        tex = PcHostBgLayer(i) + row;
+        if ((sBgDirect >> i) & 1)
+        {
+            if (c0 > 0)
+                memset(tex, 0, (size_t)c0 * sizeof(uint16_t));
+            if (c1 < sLineW)
+                memset(tex + c1, 0, (size_t)(sLineW - c1) * sizeof(uint16_t));
+            continue;
+        }
+        for (x = 0; x < c0; x++)
+            tex[x] = 0;
+        for (; x < c1; x++)
+            tex[x] = ToRgba5551(line[x]);
+        for (; x < sLineW; x++)
+            tex[x] = 0;
+    }
+
+    st->objOn = (dispcnt >> 12) & 1;
+    st->objPrioMask = (uint8_t)sObjPrioMask;
+    /* Per layer set: what that set's last frame wrote */
+    int16_t* sObjTexMin = sObjTexMinSet[gPcLayerBuffer];
+    int16_t* sObjTexMax = sObjTexMaxSet[gPcLayerBuffer];
+
+    if (st->objOn || sObjTexMax[y] >= 0)
+    {
+        uint32_t* tex = PcHostObjLayer() + (uint32_t)y * PC_FRAME_PITCH;
+        int clip = c0 > 0 || c1 < sLineW;
+        int f0 = sObjMinX + xOff, f1 = sObjMaxX + xOff;
+        int fx;
+
+        /* Clear what the last frame left, write what this one has */
+        if (sObjTexMax[y] >= 0)
+        {
+            if (sObjMaxX < 0 || sObjTexMin[y] < f0)
+                f0 = sObjTexMin[y];
+            if (sObjMaxX < 0 || sObjTexMax[y] > f1)
+                f1 = sObjTexMax[y];
+        }
+        for (fx = f0; fx <= f1; fx++)
+        {
+            uint32_t v = 0;
+
+            x = fx - xOff;
+            if (x >= sObjMinX && x <= sObjMaxX)
+            {
+                v = sObjTexLine[x];
+                /* Past the room's edges only the HUD shows */
+                if (clip && v != 0 && !((x >= c0 && x < c1) || sObjHud[x]))
+                    v = 0;
+            }
+            tex[fx] = v;
+        }
+        if (sObjMaxX >= 0)
+            memset(sObjTexLine + sObjMinX, 0, (size_t)(sObjMaxX - sObjMinX + 1) * sizeof(uint32_t));
+        sObjTexMin[y] = (int16_t)(sObjMinX + xOff);
+        sObjTexMax[y] = (int16_t)(sObjMaxX < 0 ? -1 : sObjMaxX + xOff);
+    }
+
+    st->forcedBlank = 0;
+    st->bldcnt = bldcnt;
+    st->eva = (uint8_t)eva;
+    st->evb = (uint8_t)evb;
+    st->evy = (uint8_t)evy;
+    st->windows = (uint8_t)(dispcnt >> 13);
+    st->win0In = (dispcnt & (1 << 13)) ? (uint8_t)WindowInY(y, IO_WIN0V) : 0;
+    st->win1In = (dispcnt & (1 << 14)) ? (uint8_t)WindowInY(y, IO_WIN1V) : 0;
+    st->winin = PcIoRead16(IO_WININ);
+    st->winout = PcIoRead16(IO_WINOUT);
+    st->win0h = PcIoRead16(IO_WIN0H);
+    st->win1h = PcIoRead16(IO_WIN1H);
+    st->backdrop = Pal(0);
+    st->x0 = (int16_t)xOff;
+    st->x1 = (int16_t)(xOff + sLineW);
+    st->bdX0 = (int16_t)(xOff + c0);
+    st->bdX1 = (int16_t)(xOff + c1);
+    st->margin = (int16_t)sMargin;
+    st->bgMap = (uint8_t)sBgMapLine;
+}
+
+/*
+ * BG palette in the texture's format, for the direct text BG path: sBgPal4 has every 16-color
+ * bank's color 0 transparent, sBgPal8 only color 0. Rebuilt when the palette changes (a line
+ * compares the game's palette with the copy it was built from).
+ */
+static uint16_t sBgPal4[256];
+static uint16_t sBgPal8[256];
+static uint16_t sBgPalCopy[512] __attribute__((aligned(4)));
+/* Two 4bpp pixels (one byte of a tile row) per lookup, per 16-color bank */
+static uint32_t sBgPal4x2[16][256];
+static int sBgPalValid;
+static uint16_t sDirectLine[PC_MAX_SCREEN_W + 16];
+
+/* Profile counters (pc_host_3ds.c logs them) */
+uint32_t gPcStatBgLines, gPcStatBgRows, gPcStatPalRebuilds, gPcStatEventLines;
+static void InvalidateBgBlocks(void);
+static void MapBanksChanged(uint32_t banks);
+
+static uint32_t sPalCheckedWrites;
+
+static void UpdateBgPalette(int y)
+{
+    const uint16_t* pal = (const uint16_t*)gPcPalram;
+    int i;
+
+    /* As with OAM: only at the top of the frame, or after something could have written it */
+    if (sBgPalValid && y != 0 && gPcVideoWrites == sPalCheckedWrites)
+        return;
+    if (y != 0)
+        gPcStatEventLines++;
+    sPalCheckedWrites = gPcVideoWrites;
+    if (sBgPalValid && PcSame32(sBgPalCopy, pal, sizeof(sBgPalCopy)))
+        return;
+    {
+        /* The map textures redraw the cells of the BG banks that changed */
+        uint32_t banks = 0;
+
+        for (i = 0; i < 16; i++)
+            if (!sBgPalValid || !PcSame32(sBgPalCopy + i * 16, pal + i * 16, 32))
+                banks |= 1u << i;
+        if (banks != 0)
+            banks |= 1u << 16;
+        MapBanksChanged(banks);
+    }
+    memcpy(sBgPalCopy, pal, sizeof(sBgPalCopy));
+    gPcStatPalRebuilds++;
+    /* The blocks hold colors of the old palette */
+    InvalidateBgBlocks();
+    for (i = 0; i < 256; i++)
+    {
+        uint16_t c = ToRgba5551((uint16_t)(pal[i] | PIXEL_OPAQUE));
+
+        sBgPal8[i] = i == 0 ? 0 : c;
+        sBgPal4[i] = (i & 15) == 0 ? 0 : c;
+        sObjPal8[i] = ToRgba8(pal[256 + i], 0);
+    }
+    for (i = 0; i < 16 * 256; i++)
+    {
+        const uint16_t* bank = sBgPal4 + (i >> 8) * 16;
+
+        sBgPal4x2[i >> 8][i & 0xFF] = bank[i & 15] | ((uint32_t)bank[(i >> 4) & 15] << 16);
+    }
+    sBgPalValid = 1;
+}
+
+/*
+ * Lines already written by a block of the direct text BG path. A block covers the lines of one
+ * tile row (up to 8): each map entry and each tile is read once for all of them, instead of once
+ * per line from memory that the 2DS's cache no longer holds. A line reuses the block only while
+ * the BG's registers match the ones it was drawn with (a game effect that scrolls line by line
+ * draws line by line); a palette change throws every block away.
+ */
+struct BgBlock
+{
+    int y0, y1;
+    int buffer;
+    uint16_t cnt, hofs, vofs;
+    int16_t margin, lineW, xOff;
+};
+static struct BgBlock sBgBlock[4];
+
+/* Pixel pairs: rows are 2-byte aligned only (ARMv6 stores a word at any address) */
+typedef uint32_t PcU32Unaligned __attribute__((aligned(2), may_alias));
+
+static void InvalidateBgBlocks(void)
+{
+    int i;
+
+    for (i = 0; i < 4; i++)
+        sBgBlock[i].y1 = 0;
+}
+
+/*
+ * Copies a row of pixels into a layer row with aligned 32-bit stores: the 2DS writes memory
+ * fastest as a run of words (a halfword costs as much as a word, measured)
+ */
+static inline void CopyRow16(uint16_t* dst, const uint16_t* src, int count)
+{
+    uint32_t* d;
+    const PcU32Unaligned* s;
+
+    if (((uintptr_t)dst & 2) != 0 && count > 0)
+    {
+        *dst++ = *src++;
+        count--;
+    }
+    d = (uint32_t*)dst;
+    s = (const PcU32Unaligned*)src;
+    for (; count >= 8; count -= 8, d += 4, s += 4)
+    {
+        d[0] = s[0];
+        d[1] = s[1];
+        d[2] = s[2];
+        d[3] = s[3];
+    }
+    for (; count >= 2; count -= 2)
+        *d++ = *s++;
+    if (count > 0)
+        *(uint16_t*)d = *(const uint16_t*)s;
+}
+
+/* One tile column of a block: its tile row data in VRAM, flips and palette */
+struct BgCell
+{
+    const uint8_t* tile;
+    const uint32_t* pal2;
+    uint8_t hflip, vflip;
+};
+static struct BgCell sBgCells[PC_MAX_SCREEN_W / 8 + 2];
+/* A block row as tiles produce it: pixel k of tile column n at [8n + k] */
+static uint16_t sBgRow[PC_MAX_SCREEN_W + 16] __attribute__((aligned(4)));
+
+/*
+ * Text BG without mosaic, straight into its texture rows (frame column xOff + x): whole tiles of
+ * 8 pixels through the converted palette, two pixels per lookup. A block is drawn row by row:
+ * each row goes out to the layer as one run of words, never row-hopping writes.
+ */
+static void RenderTextBgDirect(int bg, int y, int xOff)
+{
+    uint16_t cnt = PcIoRead16(IO_BG0CNT + bg * 2);
+    uint16_t hofs = PcIoRead16(IO_BG0HOFS + bg * 4) & 0x1FF;
+    uint16_t vofs = PcIoRead16(IO_BG0VOFS + bg * 4) & 0x1FF;
+    struct BgBlock* b = &sBgBlock[bg];
+    uint32_t charBase = ((cnt >> 2) & 3) * 0x4000;
+    uint32_t screenBase = ((cnt >> 8) & 0x1F) * 0x800;
+    int is8bpp = (cnt >> 7) & 1;
+    int size = (cnt >> 14) & 3;
+    int width = (size & 1) ? 512 : 256;
+    int height = (size & 2) ? 512 : 256;
+    int py = (y + vofs) & (height - 1);
+    int ty0 = py & 7;
+    int rows = 8 - ty0;
+    uint32_t rowBase = screenBase + ((py & 255) >> 3) * 64;
+    int start = (hofs - sMargin) & (width - 1);
+    int first = start & 7;
+    int tx = start & ~7;
+    int cells = (sLineW + first + 7) >> 3;
+    uint16_t* dst0 = PcHostBgLayer(bg) + (uint32_t)y * PC_FRAME_PITCH + (uint32_t)xOff;
+    int k, r;
+
+    if (y >= b->y0 && y < b->y1 && b->buffer == gPcLayerBuffer && b->cnt == cnt && b->hofs == hofs &&
+        b->vofs == vofs && b->margin == sMargin && b->lineW == sLineW && b->xOff == xOff)
+        return;
+
+    if (rows > GBA_SCREEN_H - y)
+        rows = GBA_SCREEN_H - y;
+    if (py >= 256)
+        rowBase += (width == 512) ? 0x1000 : 0x800;
+
+    /* The map entries, once for the block */
+    for (k = 0; k < cells; k++, tx = (tx + 8) & (width - 1))
+    {
+        uint32_t entryOffset = rowBase + ((tx & 255) >> 3) * 2;
+        uint16_t entry;
+        struct BgCell* c = &sBgCells[k];
+
+        if (tx >= 256)
+            entryOffset += 0x800;
+        entry = *(const uint16_t*)(gPcVram + entryOffset);
+        c->hflip = (entry >> 10) & 1;
+        c->vflip = (entry >> 11) & 1;
+        if (!is8bpp)
+        {
+            c->tile = gPcVram + VramMirror(charBase + (entry & 0x3FF) * 32);
+            c->pal2 = sBgPal4x2[entry >> 12];
+        }
+        else
+            c->tile = gPcVram + VramMirror(charBase + (entry & 0x3FF) * 64);
+    }
+
+    for (r = 0; r < rows; r++)
+    {
+        int ty = ty0 + r;
+        PcU32Unaligned* w = (PcU32Unaligned*)sBgRow;
+
+        if (!is8bpp)
+        {
+            for (k = 0; k < cells; k++, w += 4)
+            {
+                const struct BgCell* c = &sBgCells[k];
+                uint32_t row = *(const uint32_t*)(c->tile + (c->vflip ? 7 - ty : ty) * 4);
+                const uint32_t* p2 = c->pal2;
+
+                if (row == 0)
+                {
+                    w[0] = w[1] = w[2] = w[3] = 0;
+                    continue;
+                }
+                if (c->hflip)
+                    row = ((row >> 28) & 0xF) | ((row >> 20) & 0xF0) | ((row >> 12) & 0xF00) |
+                        ((row >> 4) & 0xF000) | ((row << 4) & 0xF0000) | ((row << 12) & 0xF00000) |
+                        ((row << 20) & 0xF000000) | (row << 28);
+                w[0] = p2[row & 0xFF];
+                w[1] = p2[(row >> 8) & 0xFF];
+                w[2] = p2[(row >> 16) & 0xFF];
+                w[3] = p2[row >> 24];
+            }
+        }
+        else
+        {
+            for (k = 0; k < cells; k++, w += 4)
+            {
+                const struct BgCell* c = &sBgCells[k];
+                const uint32_t* t = (const uint32_t*)(c->tile + (c->vflip ? 7 - ty : ty) * 8);
+                uint32_t lo = t[0], hi = t[1];
+
+                if (c->hflip)
+                {
+                    uint32_t tmp = __builtin_bswap32(lo);
+
+                    lo = __builtin_bswap32(hi);
+                    hi = tmp;
+                }
+                w[0] = sBgPal8[lo & 0xFF] | ((uint32_t)sBgPal8[(lo >> 8) & 0xFF] << 16);
+                w[1] = sBgPal8[(lo >> 16) & 0xFF] | ((uint32_t)sBgPal8[lo >> 24] << 16);
+                w[2] = sBgPal8[hi & 0xFF] | ((uint32_t)sBgPal8[(hi >> 8) & 0xFF] << 16);
+                w[3] = sBgPal8[(hi >> 16) & 0xFF] | ((uint32_t)sBgPal8[hi >> 24] << 16);
+            }
+        }
+        CopyRow16(dst0 + r * PC_FRAME_PITCH, sBgRow + first, sLineW);
+    }
+
+    gPcStatBgLines++;
+    gPcStatBgRows += (uint32_t)rows;
+    b->y0 = y;
+    b->y1 = y + rows;
+    b->buffer = gPcLayerBuffer;
+    b->cnt = cnt;
+    b->hofs = hofs;
+    b->vofs = vofs;
+    b->margin = (int16_t)sMargin;
+    b->lineW = (int16_t)sLineW;
+    b->xOff = (int16_t)xOff;
+}
+
+/* ---------------------------------------------------------------- 3DS BG map textures */
+
+/*
+ * Text BGs without mosaic are kept whole, each in a texture of its full map (256 or 512 pixels a
+ * side) that the GPU scrolls and wraps (gpu_3ds.c). At the top of a frame only the cells whose map
+ * entry, tile graphics (gPcVramDirty) or 16-color palette bank changed are drawn again: scrolling
+ * brings in a column or row of tiles, not a whole screen. The lines that come after something ran
+ * in the middle of the frame (an h-blank interrupt or DMA may change the scroll, the palette or
+ * VRAM per line) go back to drawing line by line (RenderTextBgDirect).
+ */
+struct BgMap
+{
+    uint16_t* tex;
+    int w, h;
+    uint16_t cnt;      /* BGxCNT it was drawn for */
+    int valid;
+    /* VRAM marked and palette banks changed since it was brought up to date (bank bit 16: any) */
+    uint32_t dirty[PC_VRAM_DIRTY_WORDS];
+    uint32_t banks;
+    /* Map entries as drawn, row y at [64 * y] */
+    uint16_t entries[64 * 64] __attribute__((aligned(4)));
+};
+static struct BgMap sBgMap[4];
+
+static void MapBanksChanged(uint32_t banks)
+{
+    int i;
+
+    for (i = 0; i < 4; i++)
+        sBgMap[i].banks |= banks;
+}
+/* BGs whose map the lines of this frame may use, until something runs mid-frame */
+static int sMapLines;
+static uint32_t sMapWrites;
+static int sMapGpuWaited;
+struct PcBgMapFrame gPcBgMap;
+uint32_t gPcStatMapCells;
+
+/* BGxCNT bits a map texture depends on: char base, 8bpp, screen base, size */
+#define BGCNT_MAP_BITS 0xDF8C
+
+/* Word of a tiled 8x8 block holding pixels (2p, ty) and (2p + 1, ty) (Z order) */
+static const uint8_t sMortonWord[8][4] = {
+    { 0, 2, 8, 10 }, { 1, 3, 9, 11 }, { 4, 6, 12, 14 }, { 5, 7, 13, 15 },
+    { 16, 18, 24, 26 }, { 17, 19, 25, 27 }, { 20, 22, 28, 30 }, { 21, 23, 29, 31 },
+};
+
+static void DrawMapCell(struct BgMap* m, int cx, int cy, uint16_t entry, uint32_t charBase, int is8bpp)
+{
+    uint32_t* blk = (uint32_t*)(m->tex + ((uint32_t)cy * (uint32_t)(m->w >> 3) + (uint32_t)cx) * 64);
+    int hflip = (entry >> 10) & 1;
+    int vflip = (entry >> 11) & 1;
+    int ty;
+
+    if (!sMapGpuWaited)
+    {
+        /* The GPU may still be drawing the last frame from this texture */
+        PC_PROF_PPU("ppu mapas");
+        PcHostBgMapBegin();
+        PC_PROF_PPU("mapas espera gpu");
+        sMapGpuWaited = 1;
+    }
+    gPcStatMapCells++;
+
+    if (!is8bpp)
+    {
+        const uint8_t* tile = gPcVram + VramMirror(charBase + (entry & 0x3FFu) * 32);
+        const uint32_t* p2 = sBgPal4x2[entry >> 12];
+
+        for (ty = 0; ty < 8; ty++)
+        {
+            uint32_t row = *(const uint32_t*)(tile + (vflip ? 7 - ty : ty) * 4);
+            const uint8_t* mw = sMortonWord[ty];
+
+            if (hflip)
+                row = ((row >> 28) & 0xF) | ((row >> 20) & 0xF0) | ((row >> 12) & 0xF00) |
+                    ((row >> 4) & 0xF000) | ((row << 4) & 0xF0000) | ((row << 12) & 0xF00000) |
+                    ((row << 20) & 0xF000000) | (row << 28);
+            blk[mw[0]] = p2[row & 0xFF];
+            blk[mw[1]] = p2[(row >> 8) & 0xFF];
+            blk[mw[2]] = p2[(row >> 16) & 0xFF];
+            blk[mw[3]] = p2[row >> 24];
+        }
+    }
+    else
+    {
+        const uint8_t* tile = gPcVram + VramMirror(charBase + (entry & 0x3FFu) * 64);
+
+        for (ty = 0; ty < 8; ty++)
+        {
+            const uint32_t* t = (const uint32_t*)(tile + (vflip ? 7 - ty : ty) * 8);
+            uint32_t lo = t[0], hi = t[1];
+            const uint8_t* mw = sMortonWord[ty];
+
+            if (hflip)
+            {
+                uint32_t tmp = __builtin_bswap32(lo);
+
+                lo = __builtin_bswap32(hi);
+                hi = tmp;
+            }
+            blk[mw[0]] = sBgPal8[lo & 0xFF] | ((uint32_t)sBgPal8[(lo >> 8) & 0xFF] << 16);
+            blk[mw[1]] = sBgPal8[(lo >> 16) & 0xFF] | ((uint32_t)sBgPal8[lo >> 24] << 16);
+            blk[mw[2]] = sBgPal8[hi & 0xFF] | ((uint32_t)sBgPal8[(hi >> 8) & 0xFF] << 16);
+            blk[mw[3]] = sBgPal8[(hi >> 16) & 0xFF] | ((uint32_t)sBgPal8[hi >> 24] << 16);
+        }
+    }
+}
+
+static inline int TileDirty(const uint32_t* dirty, uint32_t address, int is8bpp)
+{
+    uint32_t bit = VramMirror(address) >> 5;
+
+    if ((dirty[bit >> 5] >> (bit & 31)) & 1)
+        return 1;
+    bit++;
+    return is8bpp && bit < PC_VRAM_SIZE / 32 && ((dirty[bit >> 5] >> (bit & 31)) & 1);
+}
+
+/* Brings BG bg's map texture up to date; 0 if the BG can't use one */
+static int UpdateBgMap(int bg)
+{
+    struct BgMap* m = &sBgMap[bg];
+    uint16_t cnt = PcIoRead16(IO_BG0CNT + bg * 2);
+    int size = (cnt >> 14) & 3;
+    int w = (size & 1) ? 512 : 256;
+    int h = (size & 2) ? 512 : 256;
+    uint32_t charBase = ((cnt >> 2) & 3) * 0x4000;
+    uint32_t screenBase = ((cnt >> 8) & 0x1F) * 0x800;
+    int is8bpp = (cnt >> 7) & 1;
+    int full, anyDirty = 0, banks, cx, cy, i;
+
+    if (m->tex == NULL || m->w != w || m->h != h)
+    {
+        /* A new texture: the GPU must be done with the old one */
+        if (!sMapGpuWaited)
+        {
+            PcHostBgMapBegin();
+            sMapGpuWaited = 1;
+        }
+        m->tex = PcHostBgMapTexture(bg, w, h);
+        m->w = w;
+        m->h = h;
+        m->valid = 0;
+        if (m->tex == NULL)
+            return 0;
+    }
+    full = !m->valid || ((m->cnt ^ cnt) & BGCNT_MAP_BITS) != 0;
+    for (i = 0; i < PC_VRAM_DIRTY_WORDS; i++)
+        anyDirty |= m->dirty[i] != 0;
+    banks = (int)(is8bpp ? ((m->banks >> 16) & 1 ? 0xFFFF : 0) : (m->banks & 0xFFFF));
+
+    for (cy = 0; cy < (h >> 3); cy++)
+    {
+        for (cx = 0; cx < (w >> 3); cx += 32)
+        {
+            /* One screenblock row of 32 entries */
+            int sb = (cx >> 5) + (cy >> 5) * (size == 3 ? 2 : 1);
+            uint32_t address = VramMirror(screenBase + (uint32_t)sb * 0x800 + (uint32_t)(cy & 31) * 64);
+            const uint16_t* src = (const uint16_t*)(gPcVram + address);
+            uint16_t* seen = &m->entries[cy * 64 + cx];
+            int k;
+
+            if (!full && !anyDirty && !banks && PcSame32(seen, src, 64))
+                continue;
+            for (k = 0; k < 32; k++)
+            {
+                uint16_t entry = src[k];
+
+                if (full || entry != seen[k] || ((banks >> (entry >> 12)) & 1) ||
+                    (anyDirty && TileDirty(m->dirty, charBase + (entry & 0x3FFu) * (is8bpp ? 64 : 32), is8bpp)))
+                {
+                    DrawMapCell(m, cx + k, cy, entry, charBase, is8bpp);
+                    seen[k] = entry;
+                }
+            }
+        }
+    }
+
+    memset(m->dirty, 0, sizeof(m->dirty));
+    m->banks = 0;
+    m->cnt = cnt;
+    m->valid = 1;
+    gPcBgMap.hofs[bg] = PcIoRead16(IO_BG0HOFS + bg * 4) & (uint16_t)(w - 1);
+    gPcBgMap.vofs[bg] = PcIoRead16(IO_BG0VOFS + bg * 4) & (uint16_t)(h - 1);
+    return 1;
+}
+#endif
+
+#if defined(PC_HOST_3DS) || defined(MZM_VRAM_CHECK)
+/*
+ * Check of the VRAM marks: a copy of BG VRAM follows what was marked, and a slice of it per frame
+ * is compared with VRAM (the 3DS: 4 KB, all of it in 16 frames; MZM_VRAM_CHECK: all of it every
+ * frame). A change nobody marked is marked now, late, and logged once per place unless it is a
+ * tilemap (the maps compare their entries themselves).
+ */
+#define BG_VRAM_SIZE 0x10000
+#ifdef PC_HOST_3DS
+#define VRAM_CHECK_SLICE 0x1000
+#else
+#define VRAM_CHECK_SLICE BG_VRAM_SIZE
+#endif
+static uint8_t sVramSeen[BG_VRAM_SIZE] __attribute__((aligned(4)));
+static uint32_t sVramReported[BG_VRAM_SIZE / 32 / 32];
+static uint32_t sVramCheckPos;
+static uint32_t sPpuFrame;
+uint32_t gPcStatVramUnmarked;
+
+static int InTilemap(uint32_t address)
+{
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        uint16_t cnt = PcIoRead16(IO_BG0CNT + i * 2);
+        uint32_t base = ((cnt >> 8) & 0x1F) * 0x800;
+        uint32_t size = 0x800u << (((cnt >> 14) & 3) == 3 ? 2 : ((cnt >> 14) & 3) ? 1 : 0);
+
+        if (address >= base && address < base + size)
+            return 1;
+    }
+    return 0;
+}
+
+static void CheckVramMarks(void)
+{
+    uint32_t word, chunk, end;
+    uint32_t runStart = 0, runEnd = 0;
+    int run = 0;
+
+    sPpuFrame++;
+    /* The copy takes what was marked */
+    for (word = 0; word < BG_VRAM_SIZE / 32 / 32; word++)
+    {
+        uint32_t bits = gPcVramDirty[word];
+
+        while (bits != 0)
+        {
+            int b = __builtin_ctz(bits);
+
+            bits &= bits - 1;
+            chunk = (word * 32 + (uint32_t)b) * 32;
+            memcpy(sVramSeen + chunk, gPcVram + chunk, 32);
+        }
+    }
+
+    end = sVramCheckPos + VRAM_CHECK_SLICE;
+    for (chunk = sVramCheckPos; chunk < end; chunk += 32)
+    {
+        uint32_t bit = chunk >> 5;
+
+        if (PcSame32(sVramSeen + chunk, gPcVram + chunk, 32))
+            continue;
+        memcpy(sVramSeen + chunk, gPcVram + chunk, 32);
+        gPcVramDirty[bit >> 5] |= 1u << (bit & 31);
+        gPcStatVramUnmarked++;
+        if (InTilemap(chunk) || ((sVramReported[bit >> 5] >> (bit & 31)) & 1))
+            continue;
+        sVramReported[bit >> 5] |= 1u << (bit & 31);
+        if (run && chunk == runEnd)
+            runEnd = chunk + 32;
+        else
+        {
+            if (run)
+                PPU_LOG("VRAM escrita sin marcar: 0x%05lX-0x%05lX (cuadro %lu)", (unsigned long)runStart,
+                    (unsigned long)runEnd - 1, (unsigned long)sPpuFrame);
+            run = 1;
+            runStart = chunk;
+            runEnd = chunk + 32;
+        }
+    }
+    if (run)
+        PPU_LOG("VRAM escrita sin marcar: 0x%05lX-0x%05lX (cuadro %lu)", (unsigned long)runStart,
+            (unsigned long)runEnd - 1, (unsigned long)sPpuFrame);
+    sVramCheckPos = end & (BG_VRAM_SIZE - 1);
+}
+#endif
+
+#ifdef PC_HOST_3DS
+/* Top of a frame: the maps take note of what changed, then the ones this frame shows are updated */
+static void UpdateBgMaps(uint16_t dispcnt)
+{
+    int mode = dispcnt & 7;
+    int i, w;
+
+    CheckVramMarks();
+    for (i = 0; i < 4; i++)
+        for (w = 0; w < PC_VRAM_DIRTY_WORDS; w++)
+            sBgMap[i].dirty[w] |= gPcVramDirty[w];
+    memset(gPcVramDirty, 0, sizeof(gPcVramDirty));
+
+    sMapLines = 0;
+    sMapGpuWaited = 0;
+    if (dispcnt & (1 << 7))
+        return;
+    for (i = 0; i < 4; i++)
+    {
+        if (!((dispcnt >> (8 + i)) & 1) || BgMosaic(i))
+            continue;
+        if (!(mode == 0 || (mode == 1 && i < 2)))
+            continue;
+        if (UpdateBgMap(i))
+            sMapLines |= 1 << i;
+    }
+    sMapWrites = gPcVideoWrites;
+}
+
+static void LayerForcedBlank(int y, int xOff)
+{
+    struct PcLineState* st = &gPcLineState[y];
+
+    memset(st, 0, sizeof(*st));
+    st->forcedBlank = 1;
+    st->x0 = (int16_t)xOff;
+    st->x1 = (int16_t)(xOff + sLineW);
+}
+#endif
+
+/* ---------------------------------------------------------------- Composition */
 
 static inline uint16_t BlendAlpha(uint16_t a, uint16_t b, int eva, int evb)
 {
@@ -546,7 +1503,7 @@ static void AdvanceAffineLatches(void)
     }
 }
 
-static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
+static void RenderLine(int y, PcPixel* dst, int xOff, int clipLeft, int clipRight)
 {
     uint16_t dispcnt = PcIoRead16(IO_DISPCNT);
     int mode = dispcnt & 7;
@@ -559,8 +1516,7 @@ static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
     uint16_t backdrop = Pal(0);
     int bgEnabled[4] = { 0, 0, 0, 0 };
     int bgPriority[4];
-    int order[4];
-    int orderCount = 0;
+    int windows;
     int p, i, x;
 
     if (eva > 16) eva = 16;
@@ -568,16 +1524,42 @@ static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
     if (evy > 16) evy = 16;
 
     UpdateAffineLatches(y);
+#ifdef PC_HOST_3DS
+    if (y == 0)
+    {
+        /* A new frame: VRAM may have changed since the blocks of this layer set were drawn */
+        InvalidateBgBlocks();
+        UpdateBgPalette(0);
+        UpdateBgMaps(dispcnt);
+        PC_PROF_PPU("ppu mapas");
+    }
+    else if (sMapLines != 0 && gPcVideoWrites != sMapWrites)
+        sMapLines = 0;
+#elif defined(MZM_VRAM_CHECK)
+    if (y == 0)
+    {
+        CheckVramMarks();
+        memset(gPcVramDirty, 0, sizeof(gPcVramDirty));
+    }
+#endif
 
     /* Forced blank shows white */
     if (dispcnt & (1 << 7))
     {
+#ifdef PC_HOST_3DS
+        LayerForcedBlank(y, xOff);
+#endif
         for (x = 0; x < sLineW; x++)
-            dst[x] = 0xFFFFFFFF;
+            dst[x] = PC_PIXEL_WHITE;
         AdvanceAffineLatches();
         return;
     }
 
+#ifdef PC_HOST_3DS
+    sBgDirect = 0;
+    sBgMapLine = 0;
+    UpdateBgPalette(y);
+#endif
     for (i = 0; i < 4; i++)
     {
         int enabled = (dispcnt >> (8 + i)) & 1;
@@ -596,6 +1578,23 @@ static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
         if (!enabled)
             continue;
 
+#ifdef PC_HOST_3DS
+        if ((sMapLines >> i) & 1)
+        {
+            /* From the BG's map texture */
+            sBgMapLine |= 1 << i;
+            if (!gPcPpuCpuCompose)
+                continue;
+        }
+        else if ((mode == 0 || (mode == 1 && i < 2)) && !BgMosaic(i))
+        {
+            RenderTextBgDirect(i, y, xOff);
+            sBgDirect |= 1 << i;
+            /* Debug composition on the CPU: it reads the regular line too */
+            if (!gPcPpuCpuCompose)
+                continue;
+        }
+#endif
         if (mode >= 3)
             RenderBitmapBg(mode, y);
         else if ((mode == 1 && i == 2) || (mode == 2))
@@ -605,106 +1604,153 @@ static void RenderLine(int y, uint32_t* dst, int clipLeft, int clipRight)
 
         ApplyBgMosaicH(i);
     }
+    PC_PROF_PPU("ppu fondos");
 
-    /* Backgrounds sorted by priority, then by index */
-    for (p = 0; p < 4; p++)
-        for (i = 0; i < 4; i++)
-            if (bgEnabled[i] && bgPriority[i] == p)
-                order[orderCount++] = i;
-
-    memset(sObjLine, 0, sizeof(sObjLine));
-    memset(sObjSemi, 0, sizeof(sObjSemi));
-    memset(sObjWindow, 0, sizeof(sObjWindow));
-    memset(sObjHud, 0, sizeof(sObjHud));
+#ifdef PC_HOST_3DS
+    if (gPcPpuCpuCompose)
+#endif
+    {
+        memset(sObjLine, 0, sizeof(sObjLine));
+        memset(sObjSemi, 0, sizeof(sObjSemi));
+        memset(sObjWindow, 0, sizeof(sObjWindow));
+        memset(sObjHud, 0, sizeof(sObjHud));
+    }
+    sAnySemi = 0;
+    sObjPrioMask = 0;
+    sObjMinX = PC_MAX_SCREEN_W;
+    sObjMaxX = -1;
     if (dispcnt & (1 << 12))
         RenderSprites(y);
+    PC_PROF_PPU("ppu sprites");
 
-    ComputeWindows(y);
+#ifdef PC_HOST_3DS
+    /* The GPU composes the layers */
+    LayerOutput(y, xOff, clipLeft, clipRight, dispcnt, bgEnabled, bgPriority, bldcnt, eva, evb, evy);
+    PC_PROF_PPU("ppu capas");
+    if (!gPcPpuCpuCompose)
+    {
+        AdvanceAffineLatches();
+        return;
+    }
+#else
+    (void)xOff;
+#endif
 
+    windows = (dispcnt & 0xE000) != 0;
+    if (windows)
+        ComputeWindows(y);
+    PC_PROF_PPU("ppu ventanas");
+
+    /*
+     * Back to front, layer by layer: lower priority first; on equal priority the higher BG index
+     * first, and the sprites over the BGs. Each pixel keeps the two topmost visible colors.
+     */
     for (x = 0; x < sLineW; x++)
     {
-        uint8_t mask = sWindowMask[x];
-        int topLayer = LAYER_BD, secondLayer = LAYER_BD;
-        uint16_t topColor = backdrop, secondColor = backdrop;
-        int found = 0;
-        int objHere = (sObjLine[x] & PIXEL_OPAQUE) && (mask & (1 << LAYER_OBJ));
-        int objPlaced = 0;
-        uint16_t color;
+        sTopColor[x] = backdrop;
+        sSecondColor[x] = backdrop;
+        sTopLayer[x] = LAYER_BD;
+        sSecondLayer[x] = LAYER_BD;
+    }
 
-        /* Walk the layers front to back, keeping the two topmost visible pixels */
-        for (i = 0; i < orderCount && found < 2; i++)
+    for (p = 3; p >= 0; p--)
+    {
+        for (i = 3; i >= 0; i--)
         {
-            int bg = order[i];
+            const uint16_t* line = sBgLine[i];
+            uint8_t bit = (uint8_t)(1 << i);
 
-            if (objHere && !objPlaced && sObjPrio[x] <= bgPriority[bg])
-            {
-                if (found == 0) { topLayer = LAYER_OBJ; topColor = sObjLine[x] & 0x7FFF; }
-                else { secondLayer = LAYER_OBJ; secondColor = sObjLine[x] & 0x7FFF; }
-                found++;
-                objPlaced = 1;
-                if (found == 2)
-                    break;
-            }
-
-            if (!(mask & (1 << bg)) || !(sBgLine[bg][x] & PIXEL_OPAQUE))
+            if (!bgEnabled[i] || bgPriority[i] != p)
                 continue;
 
-            if (found == 0) { topLayer = bg; topColor = sBgLine[bg][x] & 0x7FFF; }
-            else { secondLayer = bg; secondColor = sBgLine[bg][x] & 0x7FFF; }
-            found++;
-        }
-
-        if (found < 2 && objHere && !objPlaced)
-        {
-            if (found == 0) { topLayer = LAYER_OBJ; topColor = sObjLine[x] & 0x7FFF; }
-            else { secondLayer = LAYER_OBJ; secondColor = sObjLine[x] & 0x7FFF; }
-        }
-
-        color = topColor;
-
-        if (mask & (1 << 5))
-        {
-            int topIsFirstTarget = (bldcnt >> topLayer) & 1;
-            int secondIsTarget = (bldcnt >> (8 + secondLayer)) & 1;
-
-            if (topLayer == LAYER_OBJ && sObjSemi[x] && secondIsTarget)
-                color = BlendAlpha(topColor, secondColor, eva, evb);
-            else if (topIsFirstTarget)
+            for (x = 0; x < sLineW; x++)
             {
-                if (effect == 1 && secondIsTarget)
-                    color = BlendAlpha(topColor, secondColor, eva, evb);
-                else if (effect == 2)
-                    color = Brighten(topColor, evy);
-                else if (effect == 3)
-                    color = Darken(topColor, evy);
+                uint16_t c = line[x];
+
+                if (!(c & PIXEL_OPAQUE) || (windows && !(sWindowMask[x] & bit)))
+                    continue;
+                sSecondColor[x] = sTopColor[x];
+                sSecondLayer[x] = sTopLayer[x];
+                sTopColor[x] = c & 0x7FFF;
+                sTopLayer[x] = (uint8_t)i;
             }
         }
 
-        dst[x] = ToRgba(color);
-        sTopIsHud[x] = topLayer == LAYER_OBJ && sObjHud[x];
+        if (!(sObjPrioMask & (1 << p)))
+            continue;
+        for (x = sObjMinX; x <= sObjMaxX; x++)
+        {
+            uint16_t c = sObjLine[x];
+
+            if (!(c & PIXEL_OPAQUE) || sObjPrio[x] != p || (windows && !(sWindowMask[x] & (1 << LAYER_OBJ))))
+                continue;
+            sSecondColor[x] = sTopColor[x];
+            sSecondLayer[x] = sTopLayer[x];
+            sTopColor[x] = c & 0x7FFF;
+            sTopLayer[x] = LAYER_OBJ;
+        }
+    }
+
+    if (effect == 0 && !sAnySemi)
+    {
+        /* Nothing blends on this line */
+        for (x = 0; x < sLineW; x++)
+            dst[x] = PcPixelFromGba(sTopColor[x]);
+    }
+    else
+    {
+        for (x = 0; x < sLineW; x++)
+        {
+            int topLayer = sTopLayer[x];
+            uint16_t topColor = sTopColor[x];
+            uint16_t color = topColor;
+
+            if (!windows || (sWindowMask[x] & (1 << 5)))
+            {
+                int topIsFirstTarget = (bldcnt >> topLayer) & 1;
+                int secondIsTarget = (bldcnt >> (8 + sSecondLayer[x])) & 1;
+
+                if (topLayer == LAYER_OBJ && sObjSemi[x] && secondIsTarget)
+                    color = BlendAlpha(topColor, sSecondColor[x], eva, evb);
+                else if (topIsFirstTarget)
+                {
+                    if (effect == 1 && secondIsTarget)
+                        color = BlendAlpha(topColor, sSecondColor[x], eva, evb);
+                    else if (effect == 2)
+                        color = Brighten(topColor, evy);
+                    else if (effect == 3)
+                        color = Darken(topColor, evy);
+                }
+            }
+            dst[x] = PcPixelFromGba(color);
+        }
     }
 
     /* Past the edges of the room or camera area the wide view shows black, except the HUD */
     for (x = 0; x < sLineW && x - sMargin < clipLeft; x++)
-        if (!sTopIsHud[x])
-            dst[x] = 0xFF000000;
+        if (!(sTopLayer[x] == LAYER_OBJ && sObjHud[x]))
+            dst[x] = PC_PIXEL_BLACK;
     for (x = clipRight + sMargin; x < sLineW; x++)
-        if (x >= 0 && !sTopIsHud[x])
-            dst[x] = 0xFF000000;
+        if (x >= 0 && !(sTopLayer[x] == LAYER_OBJ && sObjHud[x]))
+            dst[x] = PC_PIXEL_BLACK;
 
     AdvanceAffineLatches();
+    PC_PROF_PPU("ppu mezcla");
 }
 
-void PcPpuRenderLine(int y, uint32_t* dst)
+void PcPpuRenderLine(int y, PcPixel* dst)
 {
     int barW = (gPcScreenW - GBA_SCREEN_W) / 2;
     int x;
+
+    /* Since the last line: the game's h-blank interrupt, h-blank DMA and VCOUNT */
+    PC_PROF_PPU("hblank y dma");
 
     if (gPcWideActive)
     {
         sMargin = gPcWideMargin;
         sLineW = GBA_SCREEN_W + 2 * sMargin;
-        RenderLine(y, dst, gPcWideClipLeft, gPcWideClipRight);
+        RenderLine(y, dst, 0, gPcWideClipLeft, gPcWideClipRight);
         return;
     }
 
@@ -713,8 +1759,8 @@ void PcPpuRenderLine(int y, uint32_t* dst)
     sLineW = GBA_SCREEN_W;
     for (x = 0; x < barW; x++)
     {
-        dst[x] = 0xFF000000;
-        dst[gPcScreenW - 1 - x] = 0xFF000000;
+        dst[x] = PC_PIXEL_BLACK;
+        dst[gPcScreenW - 1 - x] = PC_PIXEL_BLACK;
     }
-    RenderLine(y, dst + barW, -GBA_SCREEN_W, GBA_SCREEN_W * 2);
+    RenderLine(y, dst + barW, barW, -GBA_SCREEN_W, GBA_SCREEN_W * 2);
 }

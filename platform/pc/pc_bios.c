@@ -16,6 +16,7 @@ void CpuSet(const void* src, void* dst, uint32_t control)
     {
         const uint32_t* s = (const uint32_t*)((uintptr_t)src & ~3u);
         uint32_t* d = (uint32_t*)((uintptr_t)dst & ~3u);
+        PcVramTouch(d, count * 4);
         for (i = 0; i < count; i++)
             d[i] = fixedSrc ? s[0] : s[i];
     }
@@ -23,6 +24,7 @@ void CpuSet(const void* src, void* dst, uint32_t control)
     {
         const uint16_t* s = (const uint16_t*)((uintptr_t)src & ~1u);
         uint16_t* d = (uint16_t*)((uintptr_t)dst & ~1u);
+        PcVramTouch(d, count * 2);
         for (i = 0; i < count; i++)
             d[i] = fixedSrc ? s[0] : s[i];
     }
@@ -38,6 +40,7 @@ void CpuFastSet(const void* src, void* dst, uint32_t control)
 
     /* CpuFastSet works in blocks of 8 words */
     count = (count + 7) & ~7u;
+    PcVramTouch(d, count * 4);
     for (i = 0; i < count; i++)
         d[i] = fixedSrc ? s[0] : s[i];
 }
@@ -52,6 +55,7 @@ static void LZ77Uncomp(const void* src, void* dst)
     int i;
 
     s += 4;
+    PcVramTouch(d, size);
     while (written < size)
     {
         uint8_t flags = *s++;

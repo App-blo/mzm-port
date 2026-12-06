@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pc_platform.h"
+#ifdef PC_HOST_3DS
+#include "log_3ds.h"
+#endif
 
 #if defined(__linux__)
 #include <signal.h>
@@ -46,7 +49,12 @@ void agbmain(void);
 #define DISPSTAT_HBLANK_IRQ (1 << 4)
 #define DISPSTAT_VCOUNT_IRQ (1 << 5)
 
-static uint32_t sFrameBuffer[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+#ifdef PC_HOST_3DS
+/* In linear memory, where the GPU reads it */
+#define sFrameBuffer PcHostFrameBuffer()
+#else
+static PcPixel sFrameBuffer[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+#endif
 
 /*
  * Widescreen. The margin (pixels per side, 0 = off) comes from mzm.ini / the options menu, or
@@ -75,6 +83,11 @@ static int PcClampWideMargin(int margin)
 {
     if (margin < 0)
         return 0;
+#ifdef PC_HOST_3DS
+    /* Enlarged 1.5x: 264 pixels fill the 400 of the screen */
+    if (gPcConfig.scale && margin > PC_3DS_SCALED_MARGIN)
+        return PC_3DS_SCALED_MARGIN;
+#endif
     if (margin > (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2)
         return (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2;
     return margin;
@@ -141,8 +154,11 @@ static int PcInterruptEnabled(uint16_t ieFlag, uint16_t dispstatFlag)
     return 1;
 }
 
+uint32_t gPcVideoWrites;
+
 static void PcCallInterrupt(int index)
 {
+    gPcVideoWrites++;
     if (sIntrTable[index] != NULL)
         sIntrTable[index]();
 }
@@ -170,6 +186,10 @@ void PcRunFrame(void)
     int y;
     uint16_t keys;
 
+    /* The time since the end of the last frame went to the game's logic */
+    PC_PROF_MARK("juego");
+    PC_PROF_FRAME();
+
     /* V-blank */
     PcGameFrame();
     PcSetVCount(GBA_SCREEN_H);
@@ -177,12 +197,18 @@ void PcRunFrame(void)
         PcCallInterrupt(INTR_INDEX_VBLANK);
     PcDmaOnVBlank();
 
+    PC_PROF_MARK("vblank");
+
     /* Visible scanlines */
     PcWideUpdate();
+#ifdef PC_HOST_3DS
+    PcHostFrameStart();
+    PC_PROF_MARK("espera gpu");
+#endif
     for (y = 0; y < GBA_SCREEN_H; y++)
     {
         PcSetVCount(y);
-        PcPpuRenderLine(y, &sFrameBuffer[y * gPcScreenW]);
+        PcPpuRenderLine(y, &sFrameBuffer[y * PC_FRAME_PITCH]);
 
         PcIoWrite16(IO_DISPSTAT, PcIoRead16(IO_DISPSTAT) | DISPSTAT_IN_HBLANK);
         if (PcInterruptEnabled(IE_HBLANK, DISPSTAT_HBLANK_IRQ))
@@ -197,8 +223,11 @@ void PcRunFrame(void)
     PcIoWrite16(IO_VCOUNT, 0);
     PcIoWrite16(IO_DISPSTAT, PcIoRead16(IO_DISPSTAT) & ~(DISPSTAT_IN_VBLANK | DISPSTAT_IN_HBLANK));
 
+    PC_PROF_MARK("ppu");
     PcAudioFrame();
+    PC_PROF_MARK("audio");
     keys = PcHostPresent(sFrameBuffer);
+    PC_PROF_MARK("entrada y menú");
     /* KEYINPUT is active low */
     PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));
     PcApplyLanguageNow();
@@ -220,6 +249,7 @@ void PcRunFrame(void)
 
     sFrameCount++;
     PcSaveFrame();
+    PC_PROF_MARK("guardado");
     if (getenv("MZM_TRACE") && sFrameCount % 30 == 0)
         fprintf(stderr, "frame %u\n", sFrameCount);
 
@@ -258,6 +288,13 @@ int main(int argc, char** argv)
     PcWideInit();
     if (!PcHostInit())
         return 1;
+#ifdef PC_HOST_3DS
+    {
+        uint32_t count = PcSoundFixPointers();
+
+        LogPrintf("datos de sonido: %lu punteros ajustados", (unsigned long)count);
+    }
+#endif
 
     PcIoWrite16(IO_KEYINPUT, 0x3FF);
     PcSaveInit(PcHostBaseDir());

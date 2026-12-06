@@ -8,7 +8,13 @@
 #include "pc_platform.h"
 
 struct PcConfig gPcConfig = {
+#ifdef PC_HOST_3DS
+    /* 264x160 enlarged 1.5x: the whole top screen */
+    .wideMargin = PC_3DS_SCALED_MARGIN,
+    .scale = 1,
+#else
     .wideMargin = 22,
+#endif
     .filter = PC_FILTER_NONE,
     .colorCorrection = 0,
     .fullscreen = 0,
@@ -46,6 +52,7 @@ struct PcConfigKey {
 
 static const struct PcConfigKey sKeys[] = {
     { "widescreen", &gPcConfig.wideMargin, 0, (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2 },
+    { "scale", &gPcConfig.scale, 0, 1 },
     { "filter", &gPcConfig.filter, 0, PC_FILTER_COUNT - 1 },
     { "color_correction", &gPcConfig.colorCorrection, 0, 1 },
     { "fullscreen", &gPcConfig.fullscreen, 0, 1 },

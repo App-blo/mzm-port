@@ -209,6 +209,9 @@ int PcSuspendLoad(void)
     if (!ok)
         return 0;
 
+    /* All of VRAM is new: the PPU's caches start over */
+    PcVramTouchAll();
+
     /* The tilemaps hold the columns the margin of the suspended game needed */
     if (header.wideMargin != gPcWideMargin)
         PcGameRefreshTilemaps();

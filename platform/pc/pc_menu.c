@@ -205,14 +205,22 @@ static const char* const sRandoPoolNames[] = {
 
 struct PcWideChoice {
     int margin;
+    int scale;  /* 3DS: enlarged 1.5x */
     const char* name;
 };
 
 static const struct PcWideChoice sWideChoices[] = {
-    { 0, "GBA 3:2" },
-    { 8, "16:10" },
-    { 22, "16:9" },
-    { 66, "21:9" },
+#ifdef PC_HOST_3DS
+    { PC_3DS_SCALED_MARGIN, 1, "COMPLETA" },
+    { 0, 1, "GBA X1.5" },
+    { 80, 0, "ANCHA X1" },
+    { 0, 0, "GBA X1" },
+#else
+    { 0, 0, "GBA 3:2" },
+    { 8, 0, "16:10" },
+    { 22, 0, "16:9" },
+    { 66, 0, "21:9" },
+#endif
 };
 
 #define WIDE_CHOICE_COUNT (int)(sizeof(sWideChoices) / sizeof(sWideChoices[0]))
@@ -349,7 +357,7 @@ static int PcWideChoiceIndex(void)
     int i;
 
     for (i = 0; i < WIDE_CHOICE_COUNT; i++)
-        if (sWideChoices[i].margin == gPcConfig.wideMargin)
+        if (sWideChoices[i].margin == gPcConfig.wideMargin && sWideChoices[i].scale == gPcConfig.scale)
             return i;
     return -1;
 }
@@ -368,6 +376,9 @@ static void PcMenuChange(int delta)
             else
                 index = (index + delta + WIDE_CHOICE_COUNT) % WIDE_CHOICE_COUNT;
             gPcConfig.wideMargin = sWideChoices[index].margin;
+#ifdef PC_HOST_3DS
+            gPcConfig.scale = sWideChoices[index].scale;
+#endif
             PcSetWideMargin(gPcConfig.wideMargin);
             break;
 
@@ -703,12 +714,16 @@ void PcMenuDraw(uint32_t* dst)
     const int panelY = (GBA_SCREEN_H - panelH) / 2;
     int i, y;
 
-    /* Darken the paused game */
+    /* Darken the paused game (on the 3DS the GPU does it, under a transparent menu frame) */
+#ifndef PC_HOST_3DS
     for (i = 0; i < gPcScreenW * GBA_SCREEN_H; i++)
     {
         uint32_t p = dst[i];
         dst[i] = 0xFF000000 | ((p >> 2) & 0x3F3F3F);
     }
+#else
+    (void)i;
+#endif
 
     PcFillRect(dst, panelX - 1, panelY - 1, panelW + 2, panelH + 2, COLOR_BORDER);
     PcFillRect(dst, panelX, panelY, panelW, panelH, COLOR_PANEL);

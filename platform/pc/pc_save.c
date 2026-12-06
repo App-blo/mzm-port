@@ -19,7 +19,7 @@
 #define SAVE_CHECK_INTERVAL 30
 
 static char sSavePath[1024];
-static uint8_t sLastSaved[SAVE_SIZE];
+static uint8_t sLastSaved[SAVE_SIZE] __attribute__((aligned(4)));
 static int sEnabled;
 static uint32_t sFramesSinceCheck;
 
@@ -110,12 +110,12 @@ void PcSaveFrame(void)
         return;
     sFramesSinceCheck = 0;
 
-    if (memcmp(sLastSaved, gPcSram, SAVE_SIZE) != 0)
+    if (!PcSame32(sLastSaved, gPcSram, SAVE_SIZE))
         PcSaveWrite();
 }
 
 void PcSaveFlush(void)
 {
-    if (sEnabled && memcmp(sLastSaved, gPcSram, SAVE_SIZE) != 0)
+    if (sEnabled && !PcSame32(sLastSaved, gPcSram, SAVE_SIZE))
         PcSaveWrite();
 }
