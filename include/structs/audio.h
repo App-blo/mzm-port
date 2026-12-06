@@ -269,10 +269,18 @@ extern struct MusicTrackInfo gMusicTrackInfo;
 extern struct MusicInfo gMusicInfo;
 
 // Linker variables
+#ifdef PC_HOST_3DS
+// 3DS port: the 3DSX loader relocates every address, so these constants can not be symbols
+#define gNumMusicPlayers ((char*)9)
+#define gUnk_Audio0x64 ((char*)0x64)
+#define gUnk_Audio0x194F700 ((char*)0x194F700)
+#define gUnk_Audio0x50 ((char*)0x50)
+#else
 extern char gNumMusicPlayers[];
 extern char gUnk_Audio0x64[];
 extern char gUnk_Audio0x194F700[];
 extern char gUnk_Audio0x50[];
+#endif // PC_HOST_3DS
 
 extern struct TrackData gTrackData8;
 extern struct TrackData gTrackData3;

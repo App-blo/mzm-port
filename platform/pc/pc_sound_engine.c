@@ -756,3 +756,49 @@ int PcSoundFetchFrame(s8* fifoA, s8* fifoB, int maxSamples)
 
     return total;
 }
+
+#ifdef PC_HOST_3DS
+/*
+ * 3DS: the song data keeps each pointer as an offset from its own address (sound_asm.py
+ * --pcrel), since the 3DSX loader can not relocate the unaligned ones. Each sound object lists
+ * where its pointers are; this turns them back into addresses, once, before the game starts.
+ */
+#define SOUND_REL_TABLE(name) extern u8* const gPcSoundRel_##name[]; extern u8* const gPcSoundRelEnd_##name[];
+SOUND_REL_TABLE(voice_groups)
+SOUND_REL_TABLE(programmable_wave_data)
+SOUND_REL_TABLE(sound_entries)
+SOUND_REL_TABLE(track_0)
+SOUND_REL_TABLE(direct_sound_data)
+SOUND_REL_TABLE(track_data)
+
+static u32 FixSoundTable(u8* const* start, u8* const* end)
+{
+    u32 count = 0;
+
+    for (; start < end; start++, count++)
+    {
+        u8* p = *start;
+        u32 offset = Read32Unaligned(p);
+        u32 value = (u32)p + offset;
+
+        p[0] = value;
+        p[1] = value >> 8;
+        p[2] = value >> 16;
+        p[3] = value >> 24;
+    }
+    return count;
+}
+
+u32 PcSoundFixPointers(void)
+{
+    u32 count = 0;
+
+    count += FixSoundTable(gPcSoundRel_voice_groups, gPcSoundRelEnd_voice_groups);
+    count += FixSoundTable(gPcSoundRel_programmable_wave_data, gPcSoundRelEnd_programmable_wave_data);
+    count += FixSoundTable(gPcSoundRel_sound_entries, gPcSoundRelEnd_sound_entries);
+    count += FixSoundTable(gPcSoundRel_track_0, gPcSoundRelEnd_track_0);
+    count += FixSoundTable(gPcSoundRel_direct_sound_data, gPcSoundRelEnd_direct_sound_data);
+    count += FixSoundTable(gPcSoundRel_track_data, gPcSoundRelEnd_track_data);
+    return count;
+}
+#endif /* PC_HOST_3DS */
