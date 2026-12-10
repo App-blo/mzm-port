@@ -15,5 +15,26 @@ void PcGpuShowMenu(const uint32_t* menu, int w, float scale, int filter);
 /* Debug: the last composed frame as ABGR8888, w x 160 (the GPU must be idle) */
 void PcGpuReadFrame(uint32_t* out, int w);
 int PcGpuDrawCalls(void);
+/*
+ * The bottom screen (bottom_3ds.c): a map texture and a bar texture, RGB565 in the GPU's tiled
+ * layout (8x8 blocks of 64 texels, Z-ordered inside). The map texture holds the 32 x 32 cells of
+ * the map in its top left BOTTOM_MAP_PX x BOTTOM_MAP_PX texels.
+ */
+#define BOTTOM_MAP_TEX_W 512
+#define BOTTOM_MAP_TEX_H 256
+#define BOTTOM_BAR_TEX_W 512
+#define BOTTOM_BAR_TEX_H 32
+#define BOTTOM_MAP_PX 256
+/* On the screen: the map above the bar */
+#define BOTTOM_MAP_H 216
+/* The textures, to write into (waits for the GPU to be done with them), and their flush */
+uint16_t* PcGpuBottomMap(void);
+uint16_t* PcGpuBottomBar(void);
+void PcGpuBottomFlush(int map, int bar);
+/*
+ * Next frame, the bottom screen shows the map texture from texel (mapX, mapY), enlarged `zoom`
+ * times, with a marker of `color` (0xAABBGGRR, screen pixels) when mw > 0
+ */
+void PcGpuSetBottom(int mapX, int mapY, int zoom, int mx, int my, int mw, int mh, uint32_t color);
 
 #endif

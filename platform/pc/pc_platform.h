@@ -286,6 +286,11 @@ int PcGameRandoSeed(uint32_t* seed);
 /* Randomizer: a new seed (never 0) */
 uint32_t PcRandoFreshSeed(void);
 void PcGameRefreshTilemaps(void);
+/* pc_game_map.c: the area map for the 3DS bottom screen */
+int PcGameMapInfo(int* area, int* x, int* y);
+const uint16_t* PcGameMapTiles(void);
+int PcGameMapEmpty(uint16_t entry);
+void PcGameMapDrawTile(uint32_t* dst, int pitch, uint16_t entry);
 
 /* ---- Settings (pc_config.c), saved in mzm.ini next to the game ---- */
 enum PcFilter {
@@ -366,6 +371,9 @@ void PcMenuBind(int device, int code);
 void PcMenuInput(int input);
 /* Draws the menu over a darkened frame, dst is gPcScreenW x GBA_SCREEN_H */
 void PcMenuDraw(uint32_t* dst);
+/* Text in the menu's font into any ABGR8888 buffer (w x h, `pitch` pixels a row), `scale` times bigger */
+void PcDrawTextScaled(uint32_t* dst, int pitch, int w, int h, int x, int y, const char* text, uint32_t color, int scale);
+int PcTextWidthScaled(const char* text, int scale);
 
 /* Implemented by the host: apply changed settings, quit */
 void PcHostApplyConfig(void);

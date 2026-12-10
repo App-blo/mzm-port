@@ -24,6 +24,7 @@
 #include "pc_platform.h"
 #include "log_3ds.h"
 #include "gpu_3ds.h"
+#include "bottom_3ds.h"
 
 /* The game runs on the main thread: its stack grows past libctru's default of 32 KB */
 u32 __stacksize__ = 256 * 1024;
@@ -385,6 +386,7 @@ static void PcShowFrame(void)
     sLastPresent = svcGetSystemTick();
     PcProfMark("espera vblank");
 
+    PcBottomFrame(sFrameCount);
     PcGpuCompose(gPcScreenW, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
 #ifdef MZM_FRAME_DUMP
     if (sFrameCount % 150 == 0 && sFrameCount != 0)
@@ -889,7 +891,15 @@ uint16_t PcHostPresent(const PcPixel* frame)
 
     hidScanInput();
     down = hidKeysDown();
-    if ((down & KEY_TOUCH) || PcMenuIsOpen())
+    if (down & KEY_TOUCH)
+    {
+        touchPosition touch;
+
+        hidTouchRead(&touch);
+        if (PcBottomTouch(touch.px, touch.py))
+            PcMenuOpen();
+    }
+    if (PcMenuIsOpen())
         PcRunMenu();
 
     keys = PcReadKeys(hidKeysHeld());

@@ -29,6 +29,8 @@ extern const unsigned int compose_shbin_size;
 #define TEX_H 256
 #define TOP_W 400
 #define TOP_H 240
+#define BOTTOM_W 320
+#define BOTTOM_H 240
 #define MAX_VERTICES 8192
 
 #define LAYER_OBJ 4
@@ -67,6 +69,10 @@ static uint8_t sObjImgW[PC_OBJ_IMAGES], sObjImgH[PC_OBJ_IMAGES];
 static C3D_Tex sMenuTex;
 /* The composed frame (GBA resolution), drawn on the screen afterwards */
 static C3D_Tex sFrameTex;
+static C3D_RenderTarget* sBottom;
+/* The bottom screen's map (32 x 32 cells, plus empty cells past them) and bar */
+static C3D_Tex sBottomMapTex;
+static C3D_Tex sBottomBarTex;
 static C3D_RenderTarget* sFrameTarget;
 static C3D_RenderTarget* sTop;
 static DVLB_s* sDvlb;
@@ -127,6 +133,24 @@ int PcGpuInit(void)
         GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) |
         GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
         GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
+
+    /* The bottom screen: drawn only in the frames it changes (PcGpuSetBottom) */
+    sBottom = C3D_RenderTargetCreate(BOTTOM_H, BOTTOM_W, GPU_RB_RGBA8, -1);
+    if (sBottom == NULL)
+        return 0;
+    C3D_RenderTargetSetOutput(sBottom, GFX_BOTTOM, GFX_LEFT,
+        GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) |
+        GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
+        GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
+    if (!C3D_TexInit(&sBottomMapTex, BOTTOM_MAP_TEX_W, BOTTOM_MAP_TEX_H, GPU_RGB565) ||
+        !C3D_TexInit(&sBottomBarTex, BOTTOM_BAR_TEX_W, BOTTOM_BAR_TEX_H, GPU_RGB565))
+        return 0;
+    memset(sBottomMapTex.data, 0, BOTTOM_MAP_TEX_W * BOTTOM_MAP_TEX_H * 2);
+    memset(sBottomBarTex.data, 0, BOTTOM_BAR_TEX_W * BOTTOM_BAR_TEX_H * 2);
+    C3D_TexFlush(&sBottomMapTex);
+    C3D_TexFlush(&sBottomBarTex);
+    C3D_TexSetFilter(&sBottomMapTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetFilter(&sBottomBarTex, GPU_NEAREST, GPU_NEAREST);
 
     for (i = 0; i < 4; i++)
     {
@@ -197,6 +221,9 @@ void PcGpuExit(void)
             C3D_TexDelete(&sBgMapTex[i]);
     C3D_RenderTargetDelete(sFrameTarget);
     C3D_RenderTargetDelete(sTop);
+    C3D_RenderTargetDelete(sBottom);
+    C3D_TexDelete(&sBottomMapTex);
+    C3D_TexDelete(&sBottomBarTex);
     C3D_TexDelete(&sFrameTex);
     for (i = 0; i < 4; i++)
     {
@@ -224,7 +251,9 @@ static void PcSetProjection(int screen)
 {
     C3D_Mtx m;
 
-    if (screen)
+    if (screen == 2)
+        Mtx_OrthoTilt(&m, 0.0f, BOTTOM_W, BOTTOM_H, 0.0f, 0.0f, 1.0f, true);
+    else if (screen)
         Mtx_OrthoTilt(&m, 0.0f, TOP_W, TOP_H, 0.0f, 0.0f, 1.0f, true);
     else
         Mtx_Ortho(&m, 0.0f, TEX_W, TEX_H, 0.0f, 0.0f, 1.0f, true);
@@ -747,6 +776,80 @@ static void PcDrawFrameOnScreen(C3D_Tex* tex, int w, float scale, int filter, u3
     PcQuad(left, top, left + dw, top + dh, 0.0f, 1.0f, (float)w / TEX_W, 1.0f - (float)GBA_SCREEN_H / TEX_H);
 }
 
+/* What the next frame draws on the bottom screen */
+static int sBottomPending;
+static int sBottomMapX, sBottomMapY, sBottomZoom = 1;
+static int sBottomMarker[4];
+static u32 sBottomMarkerColor;
+
+uint16_t* PcGpuBottomMap(void)
+{
+    /* The GPU must be done with the texture */
+    PcGpuFrameStart();
+    return (uint16_t*)sBottomMapTex.data;
+}
+
+uint16_t* PcGpuBottomBar(void)
+{
+    PcGpuFrameStart();
+    return (uint16_t*)sBottomBarTex.data;
+}
+
+void PcGpuBottomFlush(int map, int bar)
+{
+    if (map)
+        C3D_TexFlush(&sBottomMapTex);
+    if (bar)
+        C3D_TexFlush(&sBottomBarTex);
+}
+
+void PcGpuSetBottom(int mapX, int mapY, int zoom, int mx, int my, int mw, int mh, uint32_t color)
+{
+    sBottomMapX = mapX;
+    sBottomMapY = mapY;
+    sBottomZoom = zoom;
+    sBottomMarker[0] = mx;
+    sBottomMarker[1] = my;
+    sBottomMarker[2] = mw;
+    sBottomMarker[3] = mh;
+    sBottomMarkerColor = color;
+    sBottomPending = 1;
+}
+
+/* A part of a bottom screen texture (in its texels) at a place on the screen */
+static void PcBottomQuad(C3D_Tex* tex, float x0, float y0, float x1, float y1, float tx, float ty, int zoom)
+{
+    PcQuad(x0, y0, x1, y1, tx / tex->width, 1.0f - ty / tex->height, (tx + (x1 - x0) / zoom) / tex->width,
+        1.0f - (ty + (y1 - y0) / zoom) / tex->height);
+}
+
+static void PcDrawBottom(void)
+{
+    if (!sBottomPending)
+        return;
+    sBottomPending = 0;
+
+    C3D_RenderTargetClear(sBottom, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_FrameDrawOn(sBottom);
+    PcSetProjection(2);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    PcBlendNone();
+    PcEnvTexture();
+
+    /* The part of the map from (sBottomMapX, sBottomMapY), enlarged sBottomZoom times */
+    C3D_TexBind(0, &sBottomMapTex);
+    PcBottomQuad(&sBottomMapTex, 0, 0, BOTTOM_W, BOTTOM_MAP_H, sBottomMapX, sBottomMapY, sBottomZoom);
+    C3D_TexBind(0, &sBottomBarTex);
+    PcBottomQuad(&sBottomBarTex, 0, BOTTOM_MAP_H, BOTTOM_W, BOTTOM_H, 0, 0, 1);
+
+    if (sBottomMarker[2] > 0)
+    {
+        PcEnvSolid(sBottomMarkerColor);
+        PcQuad((float)sBottomMarker[0], (float)sBottomMarker[1], (float)(sBottomMarker[0] + sBottomMarker[2]),
+            (float)(sBottomMarker[1] + sBottomMarker[3]), 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+}
+
 /* Composes the frame the PPU left in the layers and shows it */
 void PcGpuCompose(int w, float scale, int filter)
 {
@@ -775,6 +878,7 @@ void PcGpuCompose(int w, float scale, int filter)
     C3D_FrameDrawOn(sTop);
     PcSetProjection(1);
     PcDrawFrameOnScreen(&sFrameTex, w, scale, filter, 0xFFFFFFFF);
+    PcDrawBottom();
 
     C3D_FrameEnd(0);
     sInFrame = 0;

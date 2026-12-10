@@ -80,9 +80,9 @@ static const struct PcGlyph* PcFindGlyph(char c)
     return NULL;
 }
 
-static void PcDrawText(uint32_t* dst, int x, int y, const char* text, uint32_t color)
+void PcDrawTextScaled(uint32_t* dst, int pitch, int w, int h, int x, int y, const char* text, uint32_t color, int scale)
 {
-    for (; *text; text++, x += CHAR_ADVANCE)
+    for (; *text; text++, x += CHAR_ADVANCE * scale)
     {
         const struct PcGlyph* glyph = PcFindGlyph(*text);
         int gx, gy;
@@ -90,28 +90,38 @@ static void PcDrawText(uint32_t* dst, int x, int y, const char* text, uint32_t c
         if (glyph == NULL)
             continue;
 
-        for (gy = 0; gy < GLYPH_H; gy++)
+        for (gy = 0; gy < GLYPH_H * scale; gy++)
         {
-            for (gx = 0; gx < GLYPH_W; gx++)
+            for (gx = 0; gx < GLYPH_W * scale; gx++)
             {
                 int px = x + gx, py = y + gy;
 
-                if (glyph->rows[gy][gx] != '1')
+                if (glyph->rows[gy / scale][gx / scale] != '1')
                     continue;
-                if (px < 0 || py < 0 || px >= gPcScreenW || py >= GBA_SCREEN_H)
+                if (px < 0 || py < 0 || px >= w || py >= h)
                     continue;
-                dst[py * gPcScreenW + px] = color;
+                dst[py * pitch + px] = color;
                 /* Drop shadow */
-                if (px + 1 < gPcScreenW && py + 1 < GBA_SCREEN_H && dst[(py + 1) * gPcScreenW + px + 1] != color)
-                    dst[(py + 1) * gPcScreenW + px + 1] = 0xFF000000;
+                if (px + 1 < w && py + 1 < h && dst[(py + 1) * pitch + px + 1] != color)
+                    dst[(py + 1) * pitch + px + 1] = 0xFF000000;
             }
         }
     }
 }
 
+int PcTextWidthScaled(const char* text, int scale)
+{
+    return ((int)strlen(text) * CHAR_ADVANCE - 1) * scale;
+}
+
+static void PcDrawText(uint32_t* dst, int x, int y, const char* text, uint32_t color)
+{
+    PcDrawTextScaled(dst, gPcScreenW, gPcScreenW, GBA_SCREEN_H, x, y, text, color, 1);
+}
+
 static int PcTextWidth(const char* text)
 {
-    return (int)strlen(text) * CHAR_ADVANCE - 1;
+    return PcTextWidthScaled(text, 1);
 }
 
 /* ---------------------------------------------------------------- Menu */
