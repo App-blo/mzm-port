@@ -414,7 +414,14 @@ static void PcClearBottom(void)
 #define AUDIO_BUFS 8
 #define AUDIO_MAX_FRAMES 1024
 /* More than this many frames waiting: the DSP fell behind, drop the new one (latency) */
-#define AUDIO_MAX_QUEUED 4
+#define AUDIO_MAX_QUEUED 6
+/*
+ * Frames of sound kept waiting for the DSP (~50 ms): a slow frame (a door: ~33 ms) doesn't run
+ * it dry. The game never makes up a lost frame, so the DSP plays a hair slower or faster (0.5%,
+ * not audible) until the margin is back, instead of running dry and pausing (a pop).
+ */
+#define AUDIO_TARGET_QUEUED 3
+#define AUDIO_RATE_PERIOD 30
 
 static int sAudioOk;
 static ndspWaveBuf sWaveBufs[AUDIO_BUFS];
@@ -423,6 +430,8 @@ static int sNextBuf;
 static float sAudioRate;
 static uint32_t sAudioUnderruns;
 static uint32_t sAudioDropped;
+static int sAudioLevelSum, sAudioLevelFrames;
+static float sAudioRateFactor = 1.0f;
 
 static void PcAudioInit(void)
 {
@@ -510,7 +519,7 @@ void PcHostQueueAudio(const int16_t* samples, int frames)
     if (fabsf(rate - sAudioRate) > 1.0f)
     {
         sAudioRate = rate;
-        ndspChnSetRate(AUDIO_CHANNEL, rate);
+        ndspChnSetRate(AUDIO_CHANNEL, rate * sAudioRateFactor);
         LOG("NDSP: %d muestras por cuadro, %.0f Hz", frames, (double)rate);
     }
 
@@ -520,14 +529,34 @@ void PcHostQueueAudio(const int16_t* samples, int frames)
         sAudioDropped++;
         return;
     }
-    /* Ran dry (start, a slow frame, the menu): one silent frame of margin before the sound */
+    /* Ran dry (start, the menu, a very slow frame): silent frames up to the margin */
     if (queued == 0)
     {
+        int i;
+
         if (sFrameCount > 0)
             sAudioUnderruns++;
-        PcAudioAdd(NULL, frames);
+        for (i = 1; i < AUDIO_TARGET_QUEUED; i++)
+            PcAudioAdd(NULL, frames);
+        queued = AUDIO_TARGET_QUEUED - 1;
     }
     PcAudioAdd(samples, frames);
+
+    /* The margin, averaged over half a second, steers the DSP's rate */
+    sAudioLevelSum += queued + 1;
+    if (++sAudioLevelFrames >= AUDIO_RATE_PERIOD)
+    {
+        float level = (float)sAudioLevelSum / (float)sAudioLevelFrames;
+        float factor = level < AUDIO_TARGET_QUEUED - 0.5f ? 0.995f :
+            level > AUDIO_TARGET_QUEUED + 0.5f ? 1.005f : 1.0f;
+
+        if (factor != sAudioRateFactor)
+        {
+            sAudioRateFactor = factor;
+            ndspChnSetRate(AUDIO_CHANNEL, sAudioRate * factor);
+        }
+        sAudioLevelSum = sAudioLevelFrames = 0;
+    }
 }
 
 /*
@@ -911,10 +940,10 @@ uint16_t PcHostPresent(const PcPixel* frame)
         sMixWaits = 0;
     }
 #endif
-    if (sFrameCount % 300 == 0 && (sAudioUnderruns || sAudioDropped))
+    if (sFrameCount % 300 == 0 && (sAudioUnderruns || sAudioDropped || sAudioRateFactor != 1.0f))
     {
-        LOG("NDSP: %lu veces sin datos, %lu cuadros descartados", (unsigned long)sAudioUnderruns,
-            (unsigned long)sAudioDropped);
+        LOG("NDSP: %lu veces sin datos, %lu cuadros descartados; ritmo %.3f", (unsigned long)sAudioUnderruns,
+            (unsigned long)sAudioDropped, (double)sAudioRateFactor);
         sAudioUnderruns = sAudioDropped = 0;
     }
     return keys & ~sSuppressedKeys;
