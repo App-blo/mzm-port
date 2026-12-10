@@ -891,6 +891,14 @@ uint16_t PcHostPresent(const PcPixel* frame)
 
             LOG("mapas: %lu filas revisadas una por una por cuadro", (unsigned long)(gPcStatMapRows / 300));
             gPcStatMapRows = 0;
+            {
+                extern uint32_t gPcStatObjDecoded, gPcStatObjDrawn, gPcStatObjCpuFrames;
+
+                LOG("sprites en la GPU: %lu por cuadro, %lu imágenes decodificadas en 300 cuadros; %lu cuadros en la CPU",
+                    (unsigned long)(gPcStatObjDrawn / 300), (unsigned long)gPcStatObjDecoded,
+                    (unsigned long)gPcStatObjCpuFrames);
+                gPcStatObjDecoded = gPcStatObjDrawn = gPcStatObjCpuFrames = 0;
+            }
 
             LOG("mapas: %lu celdas redibujadas por cuadro; %lu bloques de VRAM sin marcar en 300 cuadros",
                 (unsigned long)(gPcStatMapCells / 300), (unsigned long)gPcStatVramUnmarked);

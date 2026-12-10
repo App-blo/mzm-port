@@ -407,6 +407,342 @@ static void BuildLineSprites(void)
     }
 }
 
+#ifdef PC_HOST_3DS
+/*
+ * Sprites on the GPU. A frame whose sprites the GPU can draw (no mosaic, OAM untouched in the
+ * middle of the frame) skips the per-pixel work: each sprite becomes one quad, drawn into the
+ * OBJ layer texture in reverse precedence (priority 3 first, higher OAM index first), so the
+ * winner of each pixel is the same as with PutObjTexel. Each sprite image is decoded once into a
+ * texture of its own (RGBA8 with the PC_OBJ_ALPHA code, 0 = transparent) and kept while its
+ * tiles in VRAM and its palette stay the same: the tiles are compared with a copy, so a write
+ * nobody marked can't leave a stale image.
+ */
+struct ObjImage
+{
+    uint32_t key;      /* 0: free */
+    uint32_t lastUsed; /* frame */
+    uint32_t palVer;
+    int w, h;
+    int bytes;         /* tile data of the image, copied in src */
+    uint8_t src[64 * 64] __attribute__((aligned(4)));
+};
+static struct ObjImage sObjImages[PC_OBJ_IMAGES];
+static uint16_t sObjPalCopy[256] __attribute__((aligned(4)));
+static uint32_t sObjTexPal[256];  /* RGBA8, alpha 0 */
+static uint32_t sObjBankVer[17];  /* per 16-color bank, [16]: any change (8bpp sprites) */
+static int sObjPalValid;
+static uint32_t sObjFrame;
+static int sObjGpuFrame;          /* this frame's sprites go to the GPU */
+static int sObjGpuCooldown;       /* frames on the CPU after a mid-frame OAM change */
+struct PcObjDraw gPcObjDraw[128];
+int gPcObjDrawCount;
+int gPcObjGpu;
+uint32_t gPcStatObjDecoded, gPcStatObjDrawn, gPcStatObjCpuFrames;
+
+/* Top of a frame: can the GPU draw this frame's sprites? */
+static int ObjGpuUsable(uint16_t dispcnt)
+{
+    int i;
+
+    if (sObjGpuCooldown > 0)
+    {
+        sObjGpuCooldown--;
+        return 0;
+    }
+    if ((dispcnt & 7) >= 3)
+        return 0;
+    if (MosaicObjH() > 1 || MosaicObjV() > 1)
+    {
+        for (i = 0; i < 128; i++)
+        {
+            const uint16_t* oam = (const uint16_t*)(gPcOam + i * 8);
+
+            if (((oam[0] >> 12) & 1) && !(!((oam[0] >> 8) & 1) && ((oam[0] >> 9) & 1)))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static void UpdateObjPalette(void)
+{
+    const uint16_t* pal = (const uint16_t*)gPcPalram + 256;
+    int b, i;
+
+    for (b = 0; b < 16; b++)
+    {
+        if (sObjPalValid && PcSame32(sObjPalCopy + b * 16, pal + b * 16, 32))
+            continue;
+        memcpy(sObjPalCopy + b * 16, pal + b * 16, 32);
+        for (i = 0; i < 16; i++)
+            sObjTexPal[b * 16 + i] = ToRgba8(pal[b * 16 + i], 0);
+        sObjBankVer[b]++;
+        sObjBankVer[16]++;
+    }
+    sObjPalValid = 1;
+}
+
+/* Address in VRAM of tile (tx, ty) of a sprite image */
+static inline uint32_t ObjTileAddress(int tileBase, int tx, int ty, int w, int is8bpp, int mapping1D)
+{
+    int tile;
+
+    if (is8bpp)
+        tile = mapping1D ? tileBase + (ty * (w >> 3) + tx) * 2 : (tileBase & ~1) + ty * 32 + tx * 2;
+    else
+        tile = mapping1D ? tileBase + ty * (w >> 3) + tx : tileBase + ty * 32 + tx;
+    return 0x10000 + (uint32_t)(tile & 0x3FF) * 32;
+}
+
+/* Copies (or compares with `src`) the image's tile data: 1 if it was the same */
+static int ObjGatherTiles(uint8_t* src, int compare, int tileBase, int w, int h, int is8bpp, int mapping1D)
+{
+    int tx, ty, half;
+    int tileBytes = is8bpp ? 64 : 32;
+    uint8_t* p = src;
+
+    for (ty = 0; ty < (h >> 3); ty++)
+    {
+        for (tx = 0; tx < (w >> 3); tx++)
+        {
+            uint32_t a = ObjTileAddress(tileBase, tx, ty, w, is8bpp, mapping1D);
+
+            /* An 8bpp tile is two 32-byte halves (the second may wrap past the end of VRAM) */
+            for (half = 0; half < tileBytes; half += 32, p += 32)
+            {
+                const uint8_t* v = gPcVram + VramMirror(a + (uint32_t)half);
+
+                if (compare)
+                {
+                    if (!PcSame32(p, v, 32))
+                        return 0;
+                }
+                else
+                    memcpy(p, v, 32);
+            }
+        }
+    }
+    return 1;
+}
+
+/* Decodes the image into its texture (tiled RGBA8, 8x8 blocks in rows, Z order inside) */
+static void ObjDecode(uint32_t* tex, const uint8_t* src, int w, int h, int is8bpp, int palette, uint32_t code)
+{
+    int tx, ty, px, py;
+    const uint32_t* pal4 = sObjTexPal + palette * 16;
+
+    for (ty = 0; ty < (h >> 3); ty++)
+    {
+        for (tx = 0; tx < (w >> 3); tx++)
+        {
+            uint32_t* blk = tex + (ty * (w >> 3) + tx) * 64;
+
+            for (py = 0; py < 8; py++)
+            {
+                for (px = 0; px < 8; px++)
+                {
+                    int idx;
+                    uint32_t c;
+
+                    if (is8bpp)
+                    {
+                        idx = src[py * 8 + px];
+                        c = idx ? sObjTexPal[idx] | code : 0;
+                    }
+                    else
+                    {
+                        idx = (src[py * 4 + (px >> 1)] >> ((px & 1) * 4)) & 0xF;
+                        c = idx ? pal4[idx] | code : 0;
+                    }
+                    blk[(px & 1) | ((py & 1) << 1) | ((px & 2) << 1) | ((py & 2) << 2) | ((px & 4) << 2) |
+                        ((py & 4) << 3)] = c;
+                }
+            }
+            src += is8bpp ? 64 : 32;
+        }
+    }
+}
+
+/* The texture slot holding a sprite image, decoded if needed (-1 without memory) */
+static int ObjImageSlot(uint32_t key, int tileBase, int w, int h, int is8bpp, int mapping1D, int palette,
+    uint32_t code)
+{
+    struct ObjImage* e = NULL;
+    uint32_t palVer = sObjBankVer[is8bpp ? 16 : palette];
+    uint32_t* tex;
+    int slot, oldest = -1;
+
+    for (slot = 0; slot < PC_OBJ_IMAGES; slot++)
+    {
+        if (sObjImages[slot].key == key)
+        {
+            e = &sObjImages[slot];
+            break;
+        }
+        if (sObjImages[slot].lastUsed != sObjFrame &&
+            (oldest < 0 || sObjImages[slot].lastUsed < sObjImages[oldest].lastUsed))
+            oldest = slot;
+    }
+    if (e != NULL && e->lastUsed != sObjFrame && e->palVer == palVer &&
+        ObjGatherTiles(e->src, 1, tileBase, w, h, is8bpp, mapping1D))
+    {
+        e->lastUsed = sObjFrame;
+        return slot;
+    }
+    if (e != NULL && e->lastUsed == sObjFrame)
+        return slot; /* already checked this frame */
+    if (e == NULL)
+    {
+        if (oldest < 0)
+            return -1;
+        slot = oldest;
+        e = &sObjImages[slot];
+    }
+
+    /* The GPU may still be drawing the last frame from these textures */
+    PcHostBgMapBegin();
+    tex = PcHostObjImage(slot, w, h);
+    if (tex == NULL)
+    {
+        e->key = 0;
+        return -1;
+    }
+    e->key = key;
+    e->w = w;
+    e->h = h;
+    e->palVer = palVer;
+    e->lastUsed = sObjFrame;
+    ObjGatherTiles(e->src, 0, tileBase, w, h, is8bpp, mapping1D);
+    ObjDecode(tex, e->src, w, h, is8bpp, palette, code);
+    gPcStatObjDecoded++;
+    return slot;
+}
+
+/*
+ * Bottom of the frame: the quads of this frame's sprites. Line pixel x is frame column xOff + x;
+ * outside columns c0-c1 of the line only the HUD's sprites show.
+ */
+static void BuildObjDraws(int xOff, int c0, int c1)
+{
+    uint16_t dispcnt = PcIoRead16(IO_DISPCNT);
+    int mapping1D = (dispcnt >> 6) & 1;
+    int clip = c0 > 0 || c1 < sLineW;
+    int p, i;
+
+    gPcObjDrawCount = 0;
+    sObjFrame++;
+    if (!(dispcnt & (1 << 12)))
+        return;
+    UpdateObjPalette();
+
+    for (p = 3; p >= 0; p--)
+    {
+        for (i = 127; i >= 0; i--)
+        {
+            const uint16_t* oam = (const uint16_t*)(gPcOam + i * 8);
+            uint16_t attr0 = oam[0], attr1 = oam[1], attr2 = oam[2];
+            int affine = (attr0 >> 8) & 1;
+            int doubleSize = (attr0 >> 9) & 1;
+            int objMode = (attr0 >> 10) & 3;
+            int is8bpp = (attr0 >> 13) & 1;
+            int shape = (attr0 >> 14) & 3;
+            int sizeIndex = (attr1 >> 14) & 3;
+            int tileBase = attr2 & 0x3FF;
+            int palette = is8bpp ? 0 : (attr2 >> 12) & 0xF;
+            int w, h, bw, bh, sx, sy, slot;
+            float x0, x1, y0, y1, lo, hi;
+            uint32_t code, key;
+            struct PcObjDraw* d;
+            int k;
+
+            if (((attr2 >> 10) & 3) != p)
+                continue;
+            if ((!affine && doubleSize) || shape == 3 || objMode >= 2)
+                continue;
+            w = sObjSizes[shape][sizeIndex][0];
+            h = sObjSizes[shape][sizeIndex][1];
+            bw = w << (affine && doubleSize);
+            bh = h << (affine && doubleSize);
+            sy = attr0 & 0xFF;
+            if (sy + bh > 256)
+                sy -= 256;
+            if (sy >= GBA_SCREEN_H || sy + bh <= 0)
+                continue;
+            sx = attr1 & 0x1FF;
+            if (sx >= (sMargin ? 384 : 256))
+                sx -= 512;
+
+            /* The quad, in line pixels (x = GBA x + margin), clipped to what the line shows */
+            x0 = (float)(sx + sMargin);
+            x1 = x0 + (float)bw;
+            lo = 0.0f;
+            hi = (float)sLineW;
+            if (clip && i >= gPcHudOamCount)
+            {
+                lo = (float)c0;
+                hi = (float)c1;
+            }
+            if (x0 < lo)
+                x0 = lo;
+            if (x1 > hi)
+                x1 = hi;
+            y0 = (float)(sy < 0 ? 0 : sy);
+            y1 = (float)(sy + bh > GBA_SCREEN_H ? GBA_SCREEN_H : sy + bh);
+            if (x0 >= x1 || y0 >= y1)
+                continue;
+
+            code = PC_OBJ_ALPHA(p, objMode == 1);
+            key = 1u | ((uint32_t)tileBase << 1) | ((uint32_t)(shape * 4 + sizeIndex) << 11) |
+                ((uint32_t)is8bpp << 15) | ((uint32_t)palette << 16) | ((uint32_t)mapping1D << 20) |
+                ((uint32_t)code << 21);
+            slot = ObjImageSlot(key, tileBase, w, h, is8bpp, mapping1D, palette, code);
+            if (slot < 0)
+                continue;
+
+            d = &gPcObjDraw[gPcObjDrawCount++];
+            d->tex = (int16_t)slot;
+            d->x0 = x0 + (float)xOff;
+            d->x1 = x1 + (float)xOff;
+            d->y0 = y0;
+            d->y1 = y1;
+            /* Texel of each corner: the texture coordinates are a linear function of the position */
+            for (k = 0; k < 4; k++)
+            {
+                float X = (k & 1) ? x1 : x0;
+                float Y = (k & 2) ? y1 : y0;
+                float tu, tv;
+
+                if (affine)
+                {
+                    int group = (attr1 >> 9) & 0x1F;
+                    const uint16_t* params = (const uint16_t*)(gPcOam + group * 32);
+                    float dx = X - 0.5f - (float)(sx + sMargin) - (float)(bw / 2);
+                    float dy = Y - 0.5f - (float)sy - (float)(bh / 2);
+
+                    /* As the PPU: (pa * dx + pb * dy) >> 8, a hair inside so rounding can't flip it */
+                    tu = ((float)(int16_t)params[3] * dx + (float)(int16_t)params[7] * dy) / 256.0f +
+                        (float)(w / 2) + 1.0f / 512.0f;
+                    tv = ((float)(int16_t)params[11] * dx + (float)(int16_t)params[15] * dy) / 256.0f +
+                        (float)(h / 2) + 1.0f / 512.0f;
+                }
+                else
+                {
+                    tu = X - (float)(sx + sMargin);
+                    tv = Y - (float)sy;
+                    if (attr1 & (1 << 12))
+                        tu = (float)w - tu;
+                    if (attr1 & (1 << 13))
+                        tv = (float)h - tv;
+                }
+                d->u[k] = tu / (float)w;
+                d->v[k] = 1.0f - tv / (float)h;
+            }
+            gPcStatObjDrawn++;
+        }
+    }
+}
+#endif
+
 static void RenderSprites(int y)
 {
     uint16_t dispcnt = PcIoRead16(IO_DISPCNT);
@@ -424,6 +760,15 @@ static void RenderSprites(int y)
         if (sLineSpritesValid && PcSame32(sOamCopy, gPcOam, sizeof(sOamCopy)))
             goto oamSame;
         sLineSpritesValid = 0;
+#ifdef PC_HOST_3DS
+        if (y != 0 && sObjGpuFrame)
+        {
+            /* The GPU draws the frame's sprites from one OAM: the next frames go on the CPU */
+            if (sObjGpuCooldown == 0)
+                PPU_LOG("sprites: OAM cambiada a mitad de cuadro (línea %d), unos cuadros en la CPU", y);
+            sObjGpuCooldown = 60;
+        }
+#endif
     }
     if (!sLineSpritesValid)
     {
@@ -531,6 +876,9 @@ oamSame:
             sAnySemi |= objMode == 1;
         }
         code = PC_OBJ_ALPHA(priority, objMode == 1);
+        /* The GPU draws them: only the debug composition wants the pixels */
+        if (sObjGpuFrame && !gPcPpuCpuCompose)
+            continue;
 #endif
 
         /* Regular 4bpp sprite without mosaic (most of them): one tile row read per 8 pixels */
@@ -561,7 +909,7 @@ oamSame:
                 if (colorIndex == 0)
                     continue;
 #ifdef PC_HOST_3DS
-                if (objMode != 2)
+                if (objMode != 2 && !sObjGpuFrame)
                     PutObjTexel(sx + x + sMargin, objPal8[colorIndex], code, priority, i);
                 if (gPcPpuCpuCompose)
 #endif
@@ -629,7 +977,7 @@ oamSame:
             }
 
 #ifdef PC_HOST_3DS
-            if (objMode != 2)
+            if (objMode != 2 && !sObjGpuFrame)
                 PutObjTexel(screenX + sMargin, ToRgba8(color, 0), code, priority, i);
             if (gPcPpuCpuCompose)
 #endif
@@ -805,43 +1153,52 @@ static void LayerOutput(int y, int xOff, int clipLeft, int clipRight, uint16_t d
 
     st->objOn = (dispcnt >> 12) & 1;
     st->objPrioMask = (uint8_t)sObjPrioMask;
-    /* Per layer set: what that set's last frame wrote */
-    int16_t* sObjTexMin = sObjTexMinSet[gPcLayerBuffer];
-    int16_t* sObjTexMax = sObjTexMaxSet[gPcLayerBuffer];
-
-    if (st->objOn || sObjTexMax[y] >= 0)
+    if (sObjGpuFrame)
     {
-        uint32_t* tex = PcHostObjLayer() + (uint32_t)y * PC_FRAME_PITCH;
-        int clip = c0 > 0 || c1 < sLineW;
-        int f0 = sObjMinX + xOff, f1 = sObjMaxX + xOff;
-        int fx;
+        /* The GPU draws the sprites: their quads once the last line is done */
+        if (y == GBA_SCREEN_H - 1)
+            BuildObjDraws(xOff, c0, c1);
+    }
+    else
+    {
+        /* Per layer set: what that set's last frame wrote */
+        int16_t* sObjTexMin = sObjTexMinSet[gPcLayerBuffer];
+        int16_t* sObjTexMax = sObjTexMaxSet[gPcLayerBuffer];
 
-        /* Clear what the last frame left, write what this one has */
-        if (sObjTexMax[y] >= 0)
+        if (st->objOn || sObjTexMax[y] >= 0)
         {
-            if (sObjMaxX < 0 || sObjTexMin[y] < f0)
-                f0 = sObjTexMin[y];
-            if (sObjMaxX < 0 || sObjTexMax[y] > f1)
-                f1 = sObjTexMax[y];
-        }
-        for (fx = f0; fx <= f1; fx++)
-        {
-            uint32_t v = 0;
+            uint32_t* tex = PcHostObjLayer() + (uint32_t)y * PC_FRAME_PITCH;
+            int clip = c0 > 0 || c1 < sLineW;
+            int f0 = sObjMinX + xOff, f1 = sObjMaxX + xOff;
+            int fx;
 
-            x = fx - xOff;
-            if (x >= sObjMinX && x <= sObjMaxX)
+            /* Clear what the last frame left, write what this one has */
+            if (sObjTexMax[y] >= 0)
             {
-                v = sObjTexLine[x];
-                /* Past the room's edges only the HUD shows */
-                if (clip && v != 0 && !((x >= c0 && x < c1) || sObjHud[x]))
-                    v = 0;
+                if (sObjMaxX < 0 || sObjTexMin[y] < f0)
+                    f0 = sObjTexMin[y];
+                if (sObjMaxX < 0 || sObjTexMax[y] > f1)
+                    f1 = sObjTexMax[y];
             }
-            tex[fx] = v;
+            for (fx = f0; fx <= f1; fx++)
+            {
+                uint32_t v = 0;
+
+                x = fx - xOff;
+                if (x >= sObjMinX && x <= sObjMaxX)
+                {
+                    v = sObjTexLine[x];
+                    /* Past the room's edges only the HUD shows */
+                    if (clip && v != 0 && !((x >= c0 && x < c1) || sObjHud[x]))
+                        v = 0;
+                }
+                tex[fx] = v;
+            }
+            if (sObjMaxX >= 0)
+                memset(sObjTexLine + sObjMinX, 0, (size_t)(sObjMaxX - sObjMinX + 1) * sizeof(uint32_t));
+            sObjTexMin[y] = (int16_t)(sObjMinX + xOff);
+            sObjTexMax[y] = (int16_t)(sObjMaxX < 0 ? -1 : sObjMaxX + xOff);
         }
-        if (sObjMaxX >= 0)
-            memset(sObjTexLine + sObjMinX, 0, (size_t)(sObjMaxX - sObjMinX + 1) * sizeof(uint32_t));
-        sObjTexMin[y] = (int16_t)(sObjMinX + xOff);
-        sObjTexMax[y] = (int16_t)(sObjMaxX < 0 ? -1 : sObjMaxX + xOff);
     }
 
     st->forcedBlank = 0;
@@ -1724,6 +2081,11 @@ static void RenderLine(int y, PcPixel* dst, int xOff, int clipLeft, int clipRigh
         /* A new frame: VRAM may have changed since the blocks of this layer set were drawn */
         InvalidateBgBlocks();
         UpdateBgPalette(0);
+        sObjGpuFrame = ObjGpuUsable(dispcnt);
+        gPcObjGpu = sObjGpuFrame;
+        gPcObjDrawCount = 0;
+        if (!sObjGpuFrame)
+            gPcStatObjCpuFrames++;
         PC_PROF_PPU("mapas paleta");
         UpdateBgMaps(dispcnt);
         PC_PROF_PPU("ppu mapas");

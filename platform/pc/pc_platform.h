@@ -194,6 +194,23 @@ struct PcBgMapFrame {
 };
 extern struct PcBgMapFrame gPcBgMap;
 uint32_t* PcHostObjLayer(void);
+/*
+ * Sprites drawn by the GPU (gPcObjGpu set for the frame): one quad per sprite into the OBJ layer
+ * texture, in drawing order, instead of the texels PcHostObjLayer would hold. The quad covers
+ * frame columns x0-x1, lines y0-y1; corner k (bit 0: right, bit 1: bottom) takes texture
+ * coordinate (u[k], v[k]) of sprite image tex (v = 1 on top, transparent outside the image).
+ */
+#define PC_OBJ_IMAGES 128
+struct PcObjDraw {
+    int16_t tex;
+    float x0, y0, x1, y1;
+    float u[4], v[4];
+};
+extern struct PcObjDraw gPcObjDraw[128];
+extern int gPcObjDrawCount;
+extern int gPcObjGpu;
+/* Texture of sprite image `slot`, w x h tiled RGBA8 (NULL if there is no memory for it) */
+uint32_t* PcHostObjImage(int slot, int w, int h);
 /* Which of the two layer sets PcHostBgLayer / PcHostObjLayer give this frame */
 extern int gPcLayerBuffer;
 /* Before the first line of a frame: waits until the GPU is done with the layer textures */

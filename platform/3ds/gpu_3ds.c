@@ -58,6 +58,11 @@ static C3D_Tex sBgTex[4];
 static C3D_Tex sBgMapTex[4];
 static int sBgMapW[4], sBgMapH[4];
 static C3D_Tex sObjTex;
+/* The GPU draws the sprites into sObjTex (frames with gPcObjGpu) */
+static C3D_RenderTarget* sObjTarget;
+/* Sprite images (pc_ppu.c fills them) */
+static C3D_Tex sObjImg[PC_OBJ_IMAGES];
+static uint8_t sObjImgW[PC_OBJ_IMAGES], sObjImgH[PC_OBJ_IMAGES];
 static C3D_Tex sMenuTex;
 /* The composed frame (GBA resolution), drawn on the screen afterwards */
 static C3D_Tex sFrameTex;
@@ -134,7 +139,15 @@ int PcGpuInit(void)
             memset(sBgLinear[b][i], 0, TEX_W * GBA_SCREEN_H * 2);
         }
     }
-    if (!PcTexInitClear(&sObjTex, GPU_RGBA8, 4) || !PcTexInitClear(&sMenuTex, GPU_RGBA8, 4))
+    if (!PcTexInitClear(&sMenuTex, GPU_RGBA8, 4))
+        return 0;
+    /* In VRAM: the GPU draws the sprites into it, or tiles the PPU's texels into it */
+    if (!C3D_TexInitVRAM(&sObjTex, TEX_W, TEX_H, GPU_RGBA8))
+        return 0;
+    C3D_TexSetFilter(&sObjTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&sObjTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    sObjTarget = C3D_RenderTargetCreateFromTex(&sObjTex, GPU_TEXFACE_2D, 0, -1);
+    if (sObjTarget == NULL)
         return 0;
     for (b = 0; b < 2; b++)
     {
@@ -192,6 +205,10 @@ void PcGpuExit(void)
     }
     linearFree(sObjLinear[0]);
     linearFree(sObjLinear[1]);
+    for (i = 0; i < PC_OBJ_IMAGES; i++)
+        if (sObjImgW[i] != 0)
+            C3D_TexDelete(&sObjImg[i]);
+    C3D_RenderTargetDelete(sObjTarget);
     C3D_TexDelete(&sObjTex);
     C3D_TexDelete(&sMenuTex);
     shaderProgramFree(&sProgram);
@@ -323,6 +340,29 @@ void PcHostBgMapBegin(void)
     PcGpuFrameStart();
 }
 
+uint32_t* PcHostObjImage(int slot, int w, int h)
+{
+    C3D_Tex* tex = &sObjImg[slot];
+
+    if (sObjImgW[slot] == w && sObjImgH[slot] == h)
+        return (uint32_t*)tex->data;
+    if (sObjImgW[slot] != 0)
+        C3D_TexDelete(tex);
+    sObjImgW[slot] = sObjImgH[slot] = 0;
+    if (!C3D_TexInit(tex, (u16)w, (u16)h, GPU_RGBA8))
+    {
+        LOG("sin memoria para la imagen de un sprite (%dx%d)", w, h);
+        return NULL;
+    }
+    C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+    /* Affine sprites look past the image: transparent there */
+    tex->border = 0;
+    C3D_TexSetWrap(tex, GPU_CLAMP_TO_BORDER, GPU_CLAMP_TO_BORDER);
+    sObjImgW[slot] = (uint8_t)w;
+    sObjImgH[slot] = (uint8_t)h;
+    return (uint32_t*)tex->data;
+}
+
 /* Rectangle (x0, y0)-(x1, y1) in pixels, texture (u0, v0)-(u1, v1) */
 static void PcQuad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1)
 {
@@ -338,6 +378,37 @@ static void PcQuad(float x0, float y0, float x1, float y1, float u0, float v0, f
     C3D_DrawArrays(GPU_TRIANGLE_STRIP, sVertexCount, 4);
     sVertexCount += 4;
     sDrawCalls++;
+}
+
+/* The sprites' quads into the OBJ layer texture (frames the GPU draws the sprites of) */
+static void PcDrawSprites(void)
+{
+    int n;
+
+    C3D_RenderTargetClear(sObjTarget, C3D_CLEAR_COLOR, 0, 0);
+    C3D_FrameDrawOn(sObjTarget);
+    PcSetProjection(0);
+    PcEnvTexture();
+    PcBlendNone();
+    /* Transparent texels leave what is below: the earlier (lower precedence) sprites */
+    C3D_AlphaTest(true, GPU_GREATER, 0);
+    for (n = 0; n < gPcObjDrawCount; n++)
+    {
+        const struct PcObjDraw* d = &gPcObjDraw[n];
+        Vertex* v;
+
+        if (sObjImgW[d->tex] == 0 || sVertexCount + 4 > MAX_VERTICES)
+            continue;
+        C3D_TexBind(0, &sObjImg[d->tex]);
+        v = &sVertices[sVertexCount];
+        v[0] = (Vertex){ d->x0, d->y0, d->u[0], d->v[0] };
+        v[1] = (Vertex){ d->x1, d->y0, d->u[1], d->v[1] };
+        v[2] = (Vertex){ d->x0, d->y1, d->u[2], d->v[2] };
+        v[3] = (Vertex){ d->x1, d->y1, d->u[3], d->v[3] };
+        C3D_DrawArrays(GPU_TRIANGLE_STRIP, sVertexCount, 4);
+        sVertexCount += 4;
+        sDrawCalls++;
+    }
 }
 
 /* A rectangle of a layer texture, at the same place in the frame texture */
@@ -584,7 +655,8 @@ static void PcFlushLayers(void)
             continue;
         GX_DisplayTransfer((u32*)sBgLinear[gPcLayerBuffer][i], dim, (u32*)sBgTex[i].data, dim, flags16);
     }
-    GX_DisplayTransfer(sObjLinear[gPcLayerBuffer], dim, (u32*)sObjTex.data, dim, flags32);
+    if (!gPcObjGpu)
+        GX_DisplayTransfer(sObjLinear[gPcLayerBuffer], dim, (u32*)sObjTex.data, dim, flags32);
 }
 
 void PcGpuFrameStart(void)
@@ -633,6 +705,8 @@ void PcGpuCompose(int w, float scale, int filter)
     for (y = 0; y < GBA_SCREEN_H; y++)
         sBgUsed |= gPcLineState[y].bgOn & ~gPcLineState[y].bgMap;
     PcFlushLayers();
+    if (gPcObjGpu)
+        PcDrawSprites();
 
     C3D_RenderTargetClear(sFrameTarget, C3D_CLEAR_ALL, 0x000000FF, 0);
     C3D_FrameDrawOn(sFrameTarget);
