@@ -15,6 +15,7 @@
  */
 #include <3ds.h>
 #include <citro3d.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "pc_platform.h"
@@ -419,15 +420,17 @@ static void PcLayerQuad(int x0, int y0, int x1, int y1)
 }
 
 /*
- * A rectangle of BG bg's map texture: frame column fx shows map pixel fx - x0 - margin + hofs
- * of line y + vofs, wrapping like the GBA (the texture repeats). The room's clipped margins stay
- * empty.
+ * Lines y0-y1 of BG bg's map texture, columns x0-x1: frame column fx of line y shows map pixel
+ * fx - x0 - margin + hofs of line y + vofs, with each line's own scroll, wrapping like the GBA
+ * (the texture repeats). One rectangle per run of lines with the same scroll, all in one draw:
+ * an h-blank effect that scrolls every line costs 160 rectangles, not 160 bands. The room's
+ * clipped margins stay empty.
  */
-static void PcMapQuad(const struct PcLineState* st, int bg, int x0, int y0, int x1, int y1)
+static void PcMapQuads(int bg, int x0, int y0, int x1, int y1)
 {
+    const struct PcLineState* st = &gPcLineState[y0];
     int w = sBgMapW[bg], h = sBgMapH[bg];
-    int mx, my;
-    float u0, v0;
+    int start = sVertexCount, ys, ye;
 
     if (x0 < st->bdX0)
         x0 = st->bdX0;
@@ -435,13 +438,38 @@ static void PcMapQuad(const struct PcLineState* st, int bg, int x0, int y0, int 
         x1 = st->bdX1;
     if (x0 >= x1 || w == 0)
         return;
-    mx = (x0 - st->x0 - st->margin + st->mapHofs[bg]) & (w - 1);
-    my = (y0 + st->mapVofs[bg]) & (h - 1);
-    u0 = (float)mx / w;
-    v0 = 1.0f - (float)my / h;
+    for (ys = y0; ys < y1; ys = ye)
+    {
+        const struct PcLineState* ls = &gPcLineState[ys];
+        int mx, my;
+        float u0, v0, u1, v1;
+        Vertex* v;
+
+        for (ye = ys + 1; ye < y1 && gPcLineState[ye].mapHofs[bg] == ls->mapHofs[bg] &&
+            gPcLineState[ye].mapVofs[bg] == ls->mapVofs[bg]; ye++)
+            ;
+        if (sVertexCount + 6 > MAX_VERTICES)
+            break;
+        mx = (x0 - st->x0 - st->margin + ls->mapHofs[bg]) & (w - 1);
+        my = (ys + ls->mapVofs[bg]) & (h - 1);
+        u0 = (float)mx / w;
+        v0 = 1.0f - (float)my / h;
+        u1 = u0 + (float)(x1 - x0) / w;
+        v1 = v0 - (float)(ye - ys) / h;
+        v = &sVertices[sVertexCount];
+        v[0] = (Vertex){ (float)x0, (float)ys, u0, v0 };
+        v[1] = (Vertex){ (float)x1, (float)ys, u1, v0 };
+        v[2] = (Vertex){ (float)x0, (float)ye, u0, v1 };
+        v[3] = v[2];
+        v[4] = v[1];
+        v[5] = (Vertex){ (float)x1, (float)ye, u1, v1 };
+        sVertexCount += 6;
+    }
+    if (sVertexCount == start)
+        return;
     C3D_TexBind(0, &sBgMapTex[bg]);
-    PcQuad((float)x0, (float)y0, (float)x1, (float)y1, u0, v0, u0 + (float)(x1 - x0) / w,
-        v0 - (float)(y1 - y0) / h);
+    C3D_DrawArrays(GPU_TRIANGLES, start, sVertexCount - start);
+    sDrawCalls++;
 }
 
 /* GBA color -> 0xAABBGGRR */
@@ -548,7 +576,7 @@ static void PcComposeSpan(const struct PcLineState* st, int objMask, int y0, int
             C3D_AlphaTest(true, GPU_GREATER, 0);
             PcLayerEffect(st, i, mask);
             if ((st->bgMap >> i) & 1)
-                PcMapQuad(st, i, x0, y0, x1, y1);
+                PcMapQuads(i, x0, y0, x1, y1);
             else
             {
                 C3D_TexBind(0, &sBgTex[i]);
@@ -578,18 +606,27 @@ static void PcComposeSpan(const struct PcLineState* st, int objMask, int y0, int
     }
 }
 
-/* Lines a and b look the same to the compositor (the sprites present aside) */
+/*
+ * Lines a and b look the same to the compositor, the sprites present and the map scroll aside
+ * (PcMapQuads follows each line's scroll)
+ */
 static int PcSameBand(const struct PcLineState* a, const struct PcLineState* b)
 {
     const uint32_t* pa = (const uint32_t*)a;
     const uint32_t* pb = (const uint32_t*)b;
+    const unsigned scroll0 = offsetof(struct PcLineState, mapHofs) / 4;
+    const unsigned scroll1 = offsetof(struct PcLineState, bgMap) / 4;
     unsigned i;
 
+    _Static_assert(offsetof(struct PcLineState, mapHofs) % 4 == 0 &&
+        offsetof(struct PcLineState, bgMap) % 4 == 0, "PcSameBand skips whole words");
     /* objPrioMask is the 4th byte of the first word (little endian) */
     if ((pa[0] ^ pb[0]) & 0x00FFFFFF)
         return 0;
     for (i = 1; i < sizeof(*a) / 4; i++)
     {
+        if (i == scroll0)
+            i = scroll1;
         if (pa[i] != pb[i])
             return 0;
     }
