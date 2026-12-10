@@ -234,10 +234,14 @@ static void PcSetProjection(int screen)
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, &m);
 }
 
+/* Next texture combiner stage PcEnvStage sets (the ones after it pass the color on) */
+static int sEnvStage;
+
 static void PcEnvReset(void)
 {
     int i;
 
+    sEnvStage = 0;
     for (i = 0; i < 6; i++)
     {
         C3D_TexEnv* env = C3D_GetTexEnv(i);
@@ -272,32 +276,41 @@ static u32 PcGray(int level)
     return 0xFF000000 | (v << 16) | (v << 8) | v;
 }
 
+/* A stage more on the color: (texture or the stages before) `func` constant `color` */
+static void PcEnvStage(GPU_COMBINEFUNC func, u32 color)
+{
+    C3D_TexEnv* env = C3D_GetTexEnv(sEnvStage);
+
+    C3D_TexEnvSrc(env, C3D_RGB, sEnvStage == 0 ? GPU_TEXTURE0 : GPU_PREVIOUS, GPU_CONSTANT, 0);
+    C3D_TexEnvFunc(env, C3D_RGB, func);
+    C3D_TexEnvColor(env, color);
+    sEnvStage++;
+}
+
 /* Brightness down: color * (16 - evy) / 16 (GBA effect 3) */
 static void PcEnvDarken(int evy)
 {
-    C3D_TexEnv* env;
-
-    PcEnvReset();
-    env = C3D_GetTexEnv(0);
-    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
-    C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
-    C3D_TexEnvColor(env, PcGray((16 - evy) * 255 / 16));
+    PcEnvStage(GPU_MODULATE, PcGray((16 - evy) * 255 / 16));
 }
 
 /* Brightness up: color + (1 - color) * evy / 16 = color * (16 - evy) / 16 + evy / 16 (effect 2) */
 static void PcEnvBrighten(int evy)
 {
-    C3D_TexEnv* env;
+    PcEnvStage(GPU_MODULATE, PcGray((16 - evy) * 255 / 16));
+    PcEnvStage(GPU_ADD, PcGray(evy * 255 / 16));
+}
 
-    PcEnvReset();
-    env = C3D_GetTexEnv(0);
-    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
-    C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
-    C3D_TexEnvColor(env, PcGray((16 - evy) * 255 / 16));
-    env = C3D_GetTexEnv(1);
-    C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
-    C3D_TexEnvFunc(env, C3D_RGB, GPU_ADD);
-    C3D_TexEnvColor(env, PcGray(evy * 255 / 16));
+/*
+ * The game's palette fade, on a map texture that holds the colors before it (PcLineState.mapFade):
+ * color * level / 32, toward black or toward white
+ */
+static void PcEnvFade(int fade)
+{
+    int level = fade & PC_FADE_LEVEL;
+
+    PcEnvStage(GPU_MODULATE, PcGray(level * 255 / 32));
+    if (fade & PC_FADE_WHITE)
+        PcEnvStage(GPU_ADD, PcGray((32 - level) * 255 / 32));
 }
 
 static void PcBlendNone(void)
@@ -512,13 +525,15 @@ static int PcWindowMask(const struct PcLineState* st, int fx)
     return st->winout & 0x3F;
 }
 
-/* Sets how layer `layer` is drawn: its color effect, if the window lets it have one */
-static void PcLayerEffect(const struct PcLineState* st, int layer, int mask)
+/* Sets how layer `layer` is drawn: the palette fade on its map, then its color effect, if the window lets it have one */
+static void PcLayerEffect(const struct PcLineState* st, int layer, int mask, int fade)
 {
     int effect = (st->bldcnt >> 6) & 3;
 
     PcBlendNone();
-    PcEnvTexture();
+    PcEnvReset();
+    if (fade & PC_FADE_ON)
+        PcEnvFade(fade);
     if (!(mask & 0x20) || !((st->bldcnt >> layer) & 1))
         return;
     if (effect == 1 && (st->bldcnt >> 8) != 0)
@@ -574,7 +589,7 @@ static void PcComposeSpan(const struct PcLineState* st, int objMask, int y0, int
             if (!((st->bgOn >> i) & 1) || st->bgPriority[i] != p || !((mask >> i) & 1))
                 continue;
             C3D_AlphaTest(true, GPU_GREATER, 0);
-            PcLayerEffect(st, i, mask);
+            PcLayerEffect(st, i, mask, ((st->bgMap >> i) & 1) ? st->mapFade[i] : 0);
             if ((st->bgMap >> i) & 1)
                 PcMapQuads(i, x0, y0, x1, y1);
             else
@@ -590,7 +605,7 @@ static void PcComposeSpan(const struct PcLineState* st, int objMask, int y0, int
         if ((objMask >> p) & 1)
         {
             C3D_AlphaTest(true, GPU_EQUAL, PC_OBJ_ALPHA(p, 0));
-            PcLayerEffect(st, LAYER_OBJ, mask);
+            PcLayerEffect(st, LAYER_OBJ, mask, 0);
             PcLayerQuad(x0, y0, x1, y1);
         }
         if ((objMask >> (4 + p)) & 1)

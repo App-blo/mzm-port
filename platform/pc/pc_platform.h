@@ -178,8 +178,13 @@ struct PcLineState {
     int16_t margin;        /* pixels of the line left of GBA x 0 */
     uint16_t mapHofs[4], mapVofs[4];  /* scroll of the BGs in bgMap on this line (0 for the others) */
     uint8_t bgMap;         /* BGs this line takes from their whole-map texture (bit per BG) */
+    uint8_t mapFade[4];    /* the game's palette fade the GPU applies to a BG's map (PC_FADE_*) */
 } __attribute__((aligned(4)));
 extern struct PcLineState gPcLineState[GBA_SCREEN_H];
+/* PcLineState.mapFade: on, toward white (else black), color * level / 32 */
+#define PC_FADE_ON    0x80
+#define PC_FADE_WHITE 0x40
+#define PC_FADE_LEVEL 0x3F
 uint16_t* PcHostBgLayer(int bg);
 /*
  * Whole-map textures of the text BGs (w x h pixels, tiled RGBA5551, NULL if there is no memory

@@ -1072,6 +1072,8 @@ struct PcLineState gPcLineState[GBA_SCREEN_H];
 int gPcPpuCpuCompose;
 /* BGs of this line written straight into their textures */
 static int sBgDirect;
+/* The palette fade the GPU applies to each BG's map texture this frame (PcLineState.mapFade) */
+static uint8_t sMapFade[4];
 /* BGs this line takes from their whole-map texture */
 static int sBgMapLine;
 /* Frame columns written into the sprite texture on each line, last frame */
@@ -1227,6 +1229,7 @@ static void LayerOutput(int y, int xOff, int clipLeft, int clipRight, uint16_t d
         /* An h-blank effect may scroll the BG line by line: the GPU takes each line's own */
         st->mapHofs[i] = on ? (uint16_t)(PcIoRead16(IO_BG0HOFS + i * 4) & 0x1FF) : 0;
         st->mapVofs[i] = on ? (uint16_t)(PcIoRead16(IO_BG0VOFS + i * 4) & 0x1FF) : 0;
+        st->mapFade[i] = on ? sMapFade[i] : 0;
     }
 }
 
@@ -1249,6 +1252,26 @@ static void InvalidateBgBlocks(void);
 static void MapBanksChanged(uint32_t banks);
 
 static uint32_t sPalCheckedWrites;
+
+/* The lookup tables of BG palette `pal` (256 GBA colors) */
+static void BuildBgPalTables(const uint16_t* pal, uint16_t* pal4, uint16_t* pal8, uint32_t (*pal4x2)[256])
+{
+    int i;
+
+    for (i = 0; i < 256; i++)
+    {
+        uint16_t c = ToRgba5551((uint16_t)(pal[i] | PIXEL_OPAQUE));
+
+        pal8[i] = i == 0 ? 0 : c;
+        pal4[i] = (i & 15) == 0 ? 0 : c;
+    }
+    for (i = 0; i < 16 * 256; i++)
+    {
+        const uint16_t* bank = pal4 + (i >> 8) * 16;
+
+        pal4x2[i >> 8][i & 0xFF] = bank[i & 15] | ((uint32_t)bank[(i >> 4) & 15] << 16);
+    }
+}
 
 static void UpdateBgPalette(int y)
 {
@@ -1278,20 +1301,9 @@ static void UpdateBgPalette(int y)
     gPcStatPalRebuilds++;
     /* The blocks hold colors of the old palette */
     InvalidateBgBlocks();
+    BuildBgPalTables(pal, sBgPal4, sBgPal8, sBgPal4x2);
     for (i = 0; i < 256; i++)
-    {
-        uint16_t c = ToRgba5551((uint16_t)(pal[i] | PIXEL_OPAQUE));
-
-        sBgPal8[i] = i == 0 ? 0 : c;
-        sBgPal4[i] = (i & 15) == 0 ? 0 : c;
         sObjPal8[i] = ToRgba8(pal[256 + i], 0);
-    }
-    for (i = 0; i < 16 * 256; i++)
-    {
-        const uint16_t* bank = sBgPal4 + (i >> 8) * 16;
-
-        sBgPal4x2[i >> 8][i & 0xFF] = bank[i & 15] | ((uint32_t)bank[(i >> 4) & 15] << 16);
-    }
     sBgPalValid = 1;
 }
 
@@ -1509,8 +1521,129 @@ struct BgMap
     /* Cells out of view that changed: drawn when they come into view (bit 64 * y + x) */
     uint32_t stale[64 * 64 / 32];
     int staleCount;
+    /* The BG palette its cells were drawn with; fadeRef: sFadeRef, the GPU applies the fade */
+    uint16_t refPal[256] __attribute__((aligned(4)));
+    int fadeRef;
 };
 static struct BgMap sBgMap[4];
+
+/*
+ * Palette fades (doors, cutscenes): every frame the game writes the BG palette as a fade of a
+ * source palette it keeps in EWRAM (COLOR_DATA_BG_EWRAM2): color * k / 32 toward black or white,
+ * on some 16-color banks. A map texture whose cells in view only use faded banks keeps the
+ * source's colors and the GPU applies the fade (PcLineState.mapFade), instead of drawing all its
+ * cells again on every frame of the fade (~7 ms on the 2DS). Only an exact match counts: each
+ * faded bank must be the source bank faded the way the game does it.
+ */
+#define FADE_SOURCE_BG ((const uint16_t*)(gPcEwram + 0x35000 + 0x400))
+static uint16_t sFadeRef[256] __attribute__((aligned(4)));  /* source on the faded banks */
+static uint16_t sFadePal4[256], sFadePal8[256];
+static uint32_t sFadePal4x2[16][256];
+static int sFadeRefValid;
+static uint32_t sFadeBanks;
+static uint8_t sFadeCode;   /* PcLineState.mapFade of the faded maps, 0: no fade */
+static uint16_t sFadeSeenPal[256] __attribute__((aligned(4)));
+static uint16_t sFadeSeenSrc[256] __attribute__((aligned(4)));
+static int sFadeSeen;
+
+/* The game's fade of 5-bit channel c (ApplySpecialBackgroundFadingColor) */
+static inline int FadeChannel(int c, int mode, int k)
+{
+    switch (mode)
+    {
+        case 0: return (c * k) >> 5;                  /* in */
+        case 1: return c - ((c * k) >> 5);            /* out */
+        case 2: return 31 - (((31 - c) * k) >> 5);    /* flash */
+        default: return c + ((k * (31 - c)) >> 5);
+    }
+}
+
+static int BankFaded(const uint16_t* pal, const uint16_t* src, int bank, int mode, int k)
+{
+    int j;
+
+    for (j = bank * 16; j < bank * 16 + 16; j++)
+    {
+        int c = src[j];
+        int f = FadeChannel(c & 31, mode, k) | (FadeChannel((c >> 5) & 31, mode, k) << 5) |
+            (FadeChannel((c >> 10) & 31, mode, k) << 10);
+
+        if ((pal[j] & 0x7FFF) != f)
+            return 0;
+    }
+    return 1;
+}
+
+/* Top of the frame: is the BG palette a fade of the game's source palette, and on which banks */
+static void UpdateFade(void)
+{
+    const uint16_t* pal = (const uint16_t*)gPcPalram;
+    const uint16_t* src = FADE_SOURCE_BG;
+    uint32_t changed = 0, banks, bestBanks = 0;
+    int b, j, mode, k, count, bestCount = 0, bestMode = 0, bestK = 0, level;
+
+    if (sFadeSeen && PcSame32(sFadeSeenPal, pal, 512) && PcSame32(sFadeSeenSrc, src, 512))
+        return;
+    memcpy(sFadeSeenPal, pal, 512);
+    memcpy(sFadeSeenSrc, src, 512);
+    sFadeSeen = 1;
+    sFadeCode = 0;
+    sFadeBanks = 0;
+
+    for (b = 0; b < 16; b++)
+        for (j = b * 16; j < b * 16 + 16; j++)
+            if ((pal[j] ^ src[j]) & 0x7FFF)
+                changed |= 1u << b;
+    if (changed == 0)
+        return;
+    b = __builtin_ctz(changed);
+    for (mode = 0; mode < 4; mode++)
+    {
+        for (k = 0; k <= 32; k++)
+        {
+            if (!BankFaded(pal, src, b, mode, k))
+                continue;
+            banks = 0;
+            count = 0;
+            for (j = 0; j < 16; j++)
+            {
+                if (BankFaded(pal, src, j, mode, k))
+                {
+                    banks |= 1u << j;
+                    count += (changed >> j) & 1;
+                }
+            }
+            if (count > bestCount)
+            {
+                bestCount = count;
+                bestBanks = banks;
+                bestMode = mode;
+                bestK = k;
+            }
+        }
+    }
+    if (bestCount == 0)
+        return;
+    /* As a GPU factor: color * level / 32, toward black (in, out) or white (flash, the other) */
+    level = (bestMode == 0 || bestMode == 2) ? bestK : 32 - bestK;
+    if (level >= 32)
+        return;
+    sFadeCode = (uint8_t)(PC_FADE_ON | (bestMode >= 2 ? PC_FADE_WHITE : 0) | level);
+    sFadeBanks = bestBanks;
+
+    {
+        uint16_t ref[256] __attribute__((aligned(4)));
+
+        for (j = 0; j < 256; j++)
+            ref[j] = ((bestBanks >> (j >> 4)) & 1) ? src[j] : pal[j];
+        if (!sFadeRefValid || !PcSame32(sFadeRef, ref, 512))
+        {
+            memcpy(sFadeRef, ref, 512);
+            BuildBgPalTables(sFadeRef, sFadePal4, sFadePal8, sFadePal4x2);
+            sFadeRefValid = 1;
+        }
+    }
+}
 
 static void MapBanksChanged(uint32_t banks)
 {
@@ -1555,7 +1688,7 @@ static void DrawMapCell(struct BgMap* m, int cx, int cy, uint16_t entry, uint32_
     if (!is8bpp)
     {
         const uint8_t* tile = gPcVram + VramMirror(charBase + (entry & 0x3FFu) * 32);
-        const uint32_t* p2 = sBgPal4x2[entry >> 12];
+        const uint32_t* p2 = m->fadeRef ? sFadePal4x2[entry >> 12] : sBgPal4x2[entry >> 12];
 
         for (ty = 0; ty < 8; ty++)
         {
@@ -1575,6 +1708,7 @@ static void DrawMapCell(struct BgMap* m, int cx, int cy, uint16_t entry, uint32_
     else
     {
         const uint8_t* tile = gPcVram + VramMirror(charBase + (entry & 0x3FFu) * 64);
+        const uint16_t* p8 = m->fadeRef ? sFadePal8 : sBgPal8;
 
         for (ty = 0; ty < 8; ty++)
         {
@@ -1589,10 +1723,10 @@ static void DrawMapCell(struct BgMap* m, int cx, int cy, uint16_t entry, uint32_
                 lo = __builtin_bswap32(hi);
                 hi = tmp;
             }
-            blk[mw[0]] = sBgPal8[lo & 0xFF] | ((uint32_t)sBgPal8[(lo >> 8) & 0xFF] << 16);
-            blk[mw[1]] = sBgPal8[(lo >> 16) & 0xFF] | ((uint32_t)sBgPal8[lo >> 24] << 16);
-            blk[mw[2]] = sBgPal8[hi & 0xFF] | ((uint32_t)sBgPal8[(hi >> 8) & 0xFF] << 16);
-            blk[mw[3]] = sBgPal8[(hi >> 16) & 0xFF] | ((uint32_t)sBgPal8[hi >> 24] << 16);
+            blk[mw[0]] = p8[lo & 0xFF] | ((uint32_t)p8[(lo >> 8) & 0xFF] << 16);
+            blk[mw[1]] = p8[(lo >> 16) & 0xFF] | ((uint32_t)p8[lo >> 24] << 16);
+            blk[mw[2]] = p8[hi & 0xFF] | ((uint32_t)p8[(hi >> 8) & 0xFF] << 16);
+            blk[mw[3]] = p8[(hi >> 16) & 0xFF] | ((uint32_t)p8[hi >> 24] << 16);
         }
     }
 }
@@ -1652,7 +1786,6 @@ static int UpdateBgMap(int bg)
         for (i = 0; end > PC_VRAM_SIZE && i < (int)((end - PC_VRAM_SIZE) >> 10); i++)
             anyDirty |= m->dirty[(0x10000 >> 10) + i] != 0;
     }
-    banks = (int)(is8bpp ? ((m->banks >> 16) & 1 ? 0xFFFF : 0) : (m->banks & 0xFFFF));
     if (anyDirty)
     {
         /* Which of the 1024 tiles changed: a bit per tile, looked up per map entry */
@@ -1680,6 +1813,51 @@ static int UpdateBgMap(int bg)
     {
         memset(m->stale, 0, sizeof(m->stale));
         m->staleCount = 0;
+    }
+
+    /* The palette the cells are drawn with: the fade's source if the cells in view allow it */
+    {
+        int useFade = 0;
+        const uint16_t* target = sBgPalCopy;
+
+        if (sFadeCode != 0)
+        {
+            uint32_t used = 0;
+
+            if (is8bpp)
+                used = 0xFFFF;
+            else
+            {
+                int ox, oy;
+
+                for (oy = 0; oy < vh && oy < (h >> 3); oy++)
+                {
+                    int ry = (vy0 + oy) & ((h >> 3) - 1);
+
+                    for (ox = 0; ox < vw && ox < (w >> 3); ox++)
+                    {
+                        int rx = (vx0 + ox) & ((w >> 3) - 1);
+                        int sb = (rx >> 5) + (ry >> 5) * (size == 3 ? 2 : 1);
+                        uint32_t address = VramMirror(screenBase + (uint32_t)sb * 0x800 +
+                            (uint32_t)(ry & 31) * 64 + (uint32_t)(rx & 31) * 2);
+
+                        used |= 1u << (*(const uint16_t*)(gPcVram + address) >> 12);
+                    }
+                }
+            }
+            useFade = (used & ~sFadeBanks) == 0;
+        }
+        if (useFade)
+            target = sFadeRef;
+        banks = 0;
+        for (i = 0; i < 16; i++)
+            if (!PcSame32(m->refPal + i * 16, target + i * 16, 32))
+                banks |= 1 << i;
+        if (is8bpp && banks)
+            banks = 0xFFFF;
+        memcpy(m->refPal, target, sizeof(m->refPal));
+        m->fadeRef = useFade;
+        sMapFade[bg] = useFade ? sFadeCode : 0;
     }
 
     for (cy = 0; cy < (h >> 3); cy++)
@@ -1966,6 +2144,7 @@ static void UpdateBgMaps(uint16_t dispcnt)
     sMapGpuWaited = 0;
     if (dispcnt & (1 << 7))
         return;
+    UpdateFade();
     for (i = 0; i < 4; i++)
     {
         if (!((dispcnt >> (8 + i)) & 1) || BgMosaic(i))
