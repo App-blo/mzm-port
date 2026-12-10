@@ -19,7 +19,8 @@
 #define LOG_LINE_MAX 1024
 #define LOG_STACK (16 * 1024)
 
-static FILE* sLog;
+/* Whether the log could be created. The file is open only while a batch is written. */
+static bool sLog;
 static LightLock sLock;
 static LightEvent sEvent;
 static Thread sThread;
@@ -46,12 +47,22 @@ static void Drain(void)
     sDropped = 0;
     LightLock_Unlock(&sLock);
 
-    if (len)
-        fwrite(sBuf[full], 1, len, sLog);
-    if (dropped)
-        fprintf(sLog, "[log] %lu líneas perdidas: búfer lleno\n", (unsigned long)dropped);
     if (len || dropped)
-        fflush(sLog);
+    {
+        /*
+         * Opened and closed around each batch: between batches the card's FAT and directory are
+         * up to date, so powering off or pulling the card out never leaves a file half-recorded
+         */
+        FILE* f = fopen(MZM_3DS_LOG_PATH, "a");
+
+        if (f == NULL)
+            return;
+        if (len)
+            fwrite(sBuf[full], 1, len, f);
+        if (dropped)
+            fprintf(f, "[log] %lu líneas perdidas: búfer lleno\n", (unsigned long)dropped);
+        fclose(f);
+    }
 }
 
 static void LogThread(void* arg)
@@ -75,16 +86,21 @@ void LogInit(void)
 
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/mzm", 0777);
-    sLog = fopen(MZM_3DS_LOG_PATH, "w");
-    if (!sLog)
-        return;
+    {
+        FILE* f = fopen(MZM_3DS_LOG_PATH, "w");
+
+        if (f == NULL)
+            return;
+        fclose(f);
+        sLog = true;
+    }
 
     sQuit = false;
     sThread = threadCreate(LogThread, (void*)1, LOG_STACK, MZM_PRIO_LOG, 1, false);
     if (!sThread)
         sThread = threadCreate(LogThread, (void*)0, LOG_STACK, MZM_PRIO_LOG, 0, false);
     if (!sThread)
-        fprintf(sLog, "[log] no se pudo crear el hilo del log; se escribe en línea\n");
+        LogPrintf("[log] no se pudo crear el hilo del log; se escribe en línea");
 }
 
 void LogExit(void)
@@ -100,8 +116,7 @@ void LogExit(void)
         sThread = NULL;
     }
     Drain();
-    fclose(sLog);
-    sLog = NULL;
+    sLog = false;
 }
 
 void LogPrintf(const char* fmt, ...)

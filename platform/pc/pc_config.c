@@ -139,15 +139,18 @@ void PcConfigLoad(const char* dir)
 void PcConfigSave(void)
 {
     FILE* f;
-    int i;
+    int i, ok;
+    char tempPath[sizeof(sConfigPath) + 4];
 
     if (sConfigPath[0] == '\0')
         return;
 
-    f = fopen(sConfigPath, "w");
+    /* Written apart then renamed, so a failed write never leaves half a file */
+    snprintf(tempPath, sizeof(tempPath), "%s.tmp", sConfigPath);
+    f = fopen(tempPath, "w");
     if (f == NULL)
     {
-        fprintf(stderr, "config: could not write %s\n", sConfigPath);
+        fprintf(stderr, "config: could not write %s\n", tempPath);
         return;
     }
 
@@ -172,7 +175,18 @@ void PcConfigSave(void)
         else
             fprintf(f, "%s = %d\n", sKeys[i].name, *sKeys[i].value);
     }
-    fclose(f);
+    ok = !ferror(f);
+    ok = fclose(f) == 0 && ok;
+    if (ok)
+    {
+        remove(sConfigPath);
+        ok = rename(tempPath, sConfigPath) == 0;
+    }
+    if (!ok)
+    {
+        fprintf(stderr, "config: could not write %s\n", sConfigPath);
+        remove(tempPath);
+    }
 }
 
 uint32_t PcRandoFreshSeed(void);
