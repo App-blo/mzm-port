@@ -12,10 +12,12 @@ struct PcConfig gPcConfig = {
     /* 264x160 enlarged 1.5x: the whole top screen */
     .wideMargin = PC_3DS_SCALED_MARGIN,
     .scale = 1,
+    /* smoothed: at 1.5x, nearest makes GBA pixels alternately 2 and 1 screen pixels wide */
+    .filter = PC_FILTER_SMOOTH,
 #else
     .wideMargin = 22,
-#endif
     .filter = PC_FILTER_NONE,
+#endif
     .colorCorrection = 0,
     .fullscreen = 0,
     .resolutionW = 0,
