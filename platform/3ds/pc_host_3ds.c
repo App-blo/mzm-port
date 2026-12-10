@@ -904,6 +904,7 @@ uint16_t PcHostPresent(const PcPixel* frame)
 
     keys = PcReadKeys(hidKeysHeld());
     sSuppressedKeys &= keys;
+    keys = PcBottomKeys(keys);
 
     sFrameCount++;
 #ifdef MZM_PROF_PPU

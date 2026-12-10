@@ -73,6 +73,7 @@ static C3D_RenderTarget* sBottom;
 /* The bottom screen's map (32 x 32 cells, plus empty cells past them) and bar */
 static C3D_Tex sBottomMapTex;
 static C3D_Tex sBottomBarTex;
+static C3D_Tex sBottomSideTex;
 static C3D_RenderTarget* sFrameTarget;
 static C3D_RenderTarget* sTop;
 static DVLB_s* sDvlb;
@@ -143,8 +144,12 @@ int PcGpuInit(void)
         GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
         GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
     if (!C3D_TexInit(&sBottomMapTex, BOTTOM_MAP_TEX_W, BOTTOM_MAP_TEX_H, GPU_RGB565) ||
-        !C3D_TexInit(&sBottomBarTex, BOTTOM_BAR_TEX_W, BOTTOM_BAR_TEX_H, GPU_RGB565))
+        !C3D_TexInit(&sBottomBarTex, BOTTOM_BAR_TEX_W, BOTTOM_BAR_TEX_H, GPU_RGB565) ||
+        !C3D_TexInit(&sBottomSideTex, BOTTOM_SIDE_TEX_W, BOTTOM_SIDE_TEX_H, GPU_RGB565))
         return 0;
+    memset(sBottomSideTex.data, 0, BOTTOM_SIDE_TEX_W * BOTTOM_SIDE_TEX_H * 2);
+    C3D_TexFlush(&sBottomSideTex);
+    C3D_TexSetFilter(&sBottomSideTex, GPU_NEAREST, GPU_NEAREST);
     memset(sBottomMapTex.data, 0, BOTTOM_MAP_TEX_W * BOTTOM_MAP_TEX_H * 2);
     memset(sBottomBarTex.data, 0, BOTTOM_BAR_TEX_W * BOTTOM_BAR_TEX_H * 2);
     C3D_TexFlush(&sBottomMapTex);
@@ -224,6 +229,7 @@ void PcGpuExit(void)
     C3D_RenderTargetDelete(sBottom);
     C3D_TexDelete(&sBottomMapTex);
     C3D_TexDelete(&sBottomBarTex);
+    C3D_TexDelete(&sBottomSideTex);
     C3D_TexDelete(&sFrameTex);
     for (i = 0; i < 4; i++)
     {
@@ -795,8 +801,16 @@ uint16_t* PcGpuBottomBar(void)
     return (uint16_t*)sBottomBarTex.data;
 }
 
-void PcGpuBottomFlush(int map, int bar)
+uint16_t* PcGpuBottomSide(void)
 {
+    PcGpuFrameStart();
+    return (uint16_t*)sBottomSideTex.data;
+}
+
+void PcGpuBottomFlush(int map, int bar, int side)
+{
+    if (side)
+        C3D_TexFlush(&sBottomSideTex);
     if (map)
         C3D_TexFlush(&sBottomMapTex);
     if (bar)
@@ -838,7 +852,9 @@ static void PcDrawBottom(void)
 
     /* The part of the map from (sBottomMapX, sBottomMapY), enlarged sBottomZoom times */
     C3D_TexBind(0, &sBottomMapTex);
-    PcBottomQuad(&sBottomMapTex, 0, 0, BOTTOM_W, BOTTOM_MAP_H, sBottomMapX, sBottomMapY, sBottomZoom);
+    PcBottomQuad(&sBottomMapTex, 0, 0, BOTTOM_MAP_W, BOTTOM_MAP_H, sBottomMapX, sBottomMapY, sBottomZoom);
+    C3D_TexBind(0, &sBottomSideTex);
+    PcBottomQuad(&sBottomSideTex, BOTTOM_MAP_W, 0, BOTTOM_W, BOTTOM_MAP_H, 0, 0, 1);
     C3D_TexBind(0, &sBottomBarTex);
     PcBottomQuad(&sBottomBarTex, 0, BOTTOM_MAP_H, BOTTOM_W, BOTTOM_H, 0, 0, 1);
 

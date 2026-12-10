@@ -13,6 +13,12 @@
 #include "data/menus/pause_screen_data.h"
 #include "data/menus/pause_screen_map_data.h"
 #include "macros.h"
+#include "input.h"
+#include "audio_wrappers.h"
+#include "constants/audio.h"
+#include "constants/samus.h"
+#include "structs/samus.h"
+#include "data/hud_data.h"
 
 /* The map's tiles: sMinimapTilesGfx, then sPauseScreen_40f4c4 (the pause screen copies both) */
 #define MAP_TILES_FIRST_PART (sizeof(sMinimapTilesGfx) / 32)
@@ -89,6 +95,89 @@ void PcGameMapDrawTile(u32* dst, int pitch, u16 entry)
 
             if (index != 0)
                 dst[y * pitch + x] = PcGameMapColor(palette * 16 + index);
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- Weapons */
+
+/* Samus's ammo and weapon state, for the bottom screen's weapon buttons (FALSE outside gameplay and the demos) */
+int PcGameWeapons(int* ammo, int* maxAmmo, int* superSelected, int* morph, int* armed)
+{
+    if (gMainGameMode != GM_INGAME && gMainGameMode != GM_DEMO)
+        return FALSE;
+
+    ammo[0] = gEquipment.currentMissiles;
+    ammo[1] = gEquipment.currentSuperMissiles;
+    ammo[2] = gEquipment.currentPowerBombs;
+    maxAmmo[0] = gEquipment.maxMissiles;
+    maxAmmo[1] = gEquipment.maxSuperMissiles;
+    maxAmmo[2] = gEquipment.maxPowerBombs;
+    *superSelected = gSamusWeaponInfo.missilesSelected;
+    *armed = gSamusWeaponInfo.weaponHighlighted;
+
+    switch (gSamusData.pose)
+    {
+        case SPOSE_MORPH_BALL:
+        case SPOSE_ROLLING:
+        case SPOSE_MORPH_BALL_MIDAIR:
+        case SPOSE_MORPH_BALL_ON_ZIPLINE:
+        case SPOSE_GETTING_HURT_IN_MORPH_BALL:
+        case SPOSE_GETTING_KNOCKED_BACK_IN_MORPH_BALL:
+            *morph = TRUE;
+            break;
+
+        default:
+            *morph = FALSE;
+            break;
+    }
+    return TRUE;
+}
+
+/* Picks missiles or super missiles, as SELECT would */
+void PcGameSelectSuperMissiles(int super)
+{
+    if (gMainGameMode != GM_INGAME || gSamusWeaponInfo.missilesSelected == (super != 0))
+        return;
+    gSamusWeaponInfo.missilesSelected = super != 0;
+    SoundPlay(SOUND_MISSILE_TOGGLE);
+}
+
+/* The button that arms weapons */
+u16 PcGameArmKey(void)
+{
+    return gButtonAssignments.armWeapon;
+}
+
+/* Draws HUD icon `weapon` (0 missile, 1 super missile, 2 power bomb; 16x8) `scale` times bigger
+   at dst (ABGR8888, `pitch` pixels a row); `active`: its armed look, else its normal one */
+void PcGameDrawWeaponIcon(u32* dst, int pitch, int weapon, int active, int scale)
+{
+    static const u8* const icons[3][2] = {
+        { sMissileHudGfx_Inactive, sMissileHudGfx_Active },
+        { sSuperMissileHudGfx_Inactive, sSuperMissileHudGfx_Active },
+        { sPowerBombHudGfx_Inactive, sPowerBombHudGfx_Active },
+    };
+    const u8* gfx = icons[weapon][active != 0];
+    int x, y, i, j;
+
+    for (y = 0; y < 8; y++)
+    {
+        for (x = 0; x < 16; x++)
+        {
+            u32 b = gfx[(x / 8) * 32 + y * 4 + (x % 8) / 2];
+            u32 index = (x & 1) ? b >> 4 : b & 0xF;
+            u16 c;
+            u32 abgr;
+
+            if (index == 0)
+                continue;
+            /* The HUD draws them with OBJ palette 4, where sCommonSpritesPal starts at 2 */
+            c = sCommonSpritesPal[2 * 16 + index];
+            abgr = 0xFF000000 | ((u32)((c >> 10) & 0x1F) << 19) | ((u32)((c >> 5) & 0x1F) << 11) | ((u32)(c & 0x1F) << 3);
+            for (j = 0; j < scale; j++)
+                for (i = 0; i < scale; i++)
+                    dst[(y * scale + j) * pitch + x * scale + i] = abgr;
         }
     }
 }

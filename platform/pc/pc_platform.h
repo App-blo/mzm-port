@@ -291,6 +291,11 @@ int PcGameMapInfo(int* area, int* x, int* y);
 const uint16_t* PcGameMapTiles(void);
 int PcGameMapEmpty(uint16_t entry);
 void PcGameMapDrawTile(uint32_t* dst, int pitch, uint16_t entry);
+/* Weapons (0 missiles, 1 super missiles, 2 power bombs): ammo, max ammo, armed weapon (WH_* bits) */
+int PcGameWeapons(int* ammo, int* maxAmmo, int* superSelected, int* morph, int* armed);
+void PcGameSelectSuperMissiles(int super);
+uint16_t PcGameArmKey(void);
+void PcGameDrawWeaponIcon(uint32_t* dst, int pitch, int weapon, int active, int scale);
 
 /* ---- Settings (pc_config.c), saved in mzm.ini next to the game ---- */
 enum PcFilter {

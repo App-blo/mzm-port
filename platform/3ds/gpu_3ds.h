@@ -24,13 +24,17 @@ int PcGpuDrawCalls(void);
 #define BOTTOM_MAP_TEX_H 256
 #define BOTTOM_BAR_TEX_W 512
 #define BOTTOM_BAR_TEX_H 32
+#define BOTTOM_SIDE_TEX_W 64
+#define BOTTOM_SIDE_TEX_H 256
 #define BOTTOM_MAP_PX 256
-/* On the screen: the map above the bar */
+/* On the screen: the map above the bar, the side panel on its right */
 #define BOTTOM_MAP_H 216
+#define BOTTOM_MAP_W 256
 /* The textures, to write into (waits for the GPU to be done with them), and their flush */
 uint16_t* PcGpuBottomMap(void);
 uint16_t* PcGpuBottomBar(void);
-void PcGpuBottomFlush(int map, int bar);
+uint16_t* PcGpuBottomSide(void);
+void PcGpuBottomFlush(int map, int bar, int side);
 /*
  * Next frame, the bottom screen shows the map texture from texel (mapX, mapY), enlarged `zoom`
  * times, with a marker of `color` (0xAABBGGRR, screen pixels) when mw > 0
