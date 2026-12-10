@@ -20,14 +20,31 @@
 #include "structs/samus.h"
 #include "data/hud_data.h"
 
+/* Test builds (MZM_BOTTOM_DEMO): the title screen's demos count as gameplay */
+#ifdef MZM_BOTTOM_DEMO
+#define PC_IN_GAMEPLAY() (gMainGameMode == GM_INGAME || gMainGameMode == GM_DEMO)
+#else
+#define PC_IN_GAMEPLAY() (gMainGameMode == GM_INGAME)
+#endif
+
 /* The map's tiles: sMinimapTilesGfx, then sPauseScreen_40f4c4 (the pause screen copies both) */
 #define MAP_TILES_FIRST_PART (sizeof(sMinimapTilesGfx) / 32)
 #define MAP_TILES_COUNT (MAP_TILES_FIRST_PART + sizeof(sPauseScreen_40f4c4) / 32)
 
-/* During gameplay (and the title screen demos): the current area and the map cell Samus is in */
+/* What the bottom screen shows: 0 nothing, 1 gameplay, 2 what it showed last (the pause screen) */
+int PcGameBottomMode(void)
+{
+    if (PC_IN_GAMEPLAY())
+        return 1;
+    if (gMainGameMode == GM_MAP_SCREEN)
+        return 2;
+    return 0;
+}
+
+/* During gameplay: the current area and the map cell Samus is in */
 int PcGameMapInfo(int* area, int* x, int* y)
 {
-    if (gMainGameMode != GM_INGAME && gMainGameMode != GM_DEMO)
+    if (!PC_IN_GAMEPLAY())
         return FALSE;
 
     *area = gCurrentArea;
@@ -101,10 +118,20 @@ void PcGameMapDrawTile(u32* dst, int pitch, u16 entry)
 
 /* ---------------------------------------------------------------- Weapons */
 
-/* Samus's ammo and weapon state, for the bottom screen's weapon buttons (FALSE outside gameplay and the demos) */
+/* Samus's energy now and at most (FALSE outside gameplay) */
+int PcGameEnergy(int* energy, int* maxEnergy)
+{
+    if (!PC_IN_GAMEPLAY())
+        return FALSE;
+    *energy = gEquipment.currentEnergy;
+    *maxEnergy = gEquipment.maxEnergy;
+    return TRUE;
+}
+
+/* Samus's ammo and weapon state, for the bottom screen's weapon buttons (FALSE outside gameplay) */
 int PcGameWeapons(int* ammo, int* maxAmmo, int* superSelected, int* morph, int* armed)
 {
-    if (gMainGameMode != GM_INGAME && gMainGameMode != GM_DEMO)
+    if (!PC_IN_GAMEPLAY())
         return FALSE;
 
     ammo[0] = gEquipment.currentMissiles;
@@ -149,9 +176,51 @@ u16 PcGameArmKey(void)
     return gButtonAssignments.armWeapon;
 }
 
+/* Draws the part (x0, y0, w, h) of 8x8 4bpp tile `tile` in the HUD's colors, `scale` times bigger;
+   color 0 is left as it was */
+static void PcDrawHudTile(u32* dst, int pitch, const u8* tile, int x0, int y0, int w, int h, int scale)
+{
+    int x, y, i, j;
+
+    for (y = 0; y < h; y++)
+    {
+        for (x = 0; x < w; x++)
+        {
+            int sx = x0 + x, sy = y0 + y;
+            u8 b = tile[sy * 4 + sx / 2];
+            int index = (sx & 1) ? (b >> 4) : (b & 0xF);
+            u16 c;
+            u32 abgr;
+
+            if (index == 0)
+                continue;
+            c = sCommonSpritesPal[2 * 16 + index];
+            abgr = 0xFF000000u | ((u32)((c >> 10) & 0x1F) << 19) | ((u32)((c >> 5) & 0x1F) << 11) |
+                ((u32)(c & 0x1F) << 3);
+            for (j = 0; j < scale; j++)
+                for (i = 0; i < scale; i++)
+                    dst[(y * scale + j) * pitch + x * scale + i] = abgr;
+        }
+    }
+}
+
+/* Draws energy digit `digit` (7x7, the HUD's yellow with a black edge) `scale` times bigger */
+void PcGameDrawEnergyDigit(u32* dst, int pitch, int digit, int scale)
+{
+    PcDrawHudTile(dst, pitch, &sEnergyDigitsOnesGfx[digit * 32], 0, 1, 7, 7, scale);
+}
+
+/* Draws an energy tank (6x6, the HUD's), full or empty, `scale` times bigger */
+void PcGameDrawEnergyTank(u32* dst, int pitch, int full, int scale)
+{
+    /* The second tank of the two-tank bar: empty in its first picture, full in its third */
+    PcDrawHudTile(dst, pitch, &sEnergyTanksGfx_Two[(full ? 2 : 0) * 160 + 32], 0, 1, 6, 6, scale);
+}
+
 /* Draws HUD icon `weapon` (0 missile, 1 super missile, 2 power bomb; 16x8) `scale` times bigger
-   at dst (ABGR8888, `pitch` pixels a row); `active`: its armed look, else its normal one */
-void PcGameDrawWeaponIcon(u32* dst, int pitch, int weapon, int active, int scale)
+   at dst (ABGR8888, `pitch` pixels a row); `active`: its armed look, else its normal one;
+   `upright`: turned a quarter left (8x16, the missiles pointing up) */
+void PcGameDrawWeaponIcon(u32* dst, int pitch, int weapon, int active, int scale, int upright)
 {
     static const u8* const icons[3][2] = {
         { sMissileHudGfx_Inactive, sMissileHudGfx_Active },
@@ -176,8 +245,15 @@ void PcGameDrawWeaponIcon(u32* dst, int pitch, int weapon, int active, int scale
             c = sCommonSpritesPal[2 * 16 + index];
             abgr = 0xFF000000 | ((u32)((c >> 10) & 0x1F) << 19) | ((u32)((c >> 5) & 0x1F) << 11) | ((u32)(c & 0x1F) << 3);
             for (j = 0; j < scale; j++)
+            {
                 for (i = 0; i < scale; i++)
-                    dst[(y * scale + j) * pitch + x * scale + i] = abgr;
+                {
+                    if (upright)
+                        dst[((15 - x) * scale + j) * pitch + y * scale + i] = abgr;
+                    else
+                        dst[(y * scale + j) * pitch + x * scale + i] = abgr;
+                }
+            }
         }
     }
 }

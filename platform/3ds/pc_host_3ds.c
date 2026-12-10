@@ -972,6 +972,8 @@ int PcHostInit(void)
     gfxSetDoubleBuffering(GFX_TOP, true);
     gfxSetDoubleBuffering(GFX_BOTTOM, true);
     PcClearBottom();
+    /* Energy, ammo and the map are on the bottom screen (bottom_3ds.c) */
+    gPcHudElsewhere = 1;
     if (!PcVideoInit())
     {
         gfxExit();

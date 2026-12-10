@@ -48,7 +48,12 @@ void HudUpdateOam(void)
     
     oamSlot = 0;
 
+#ifdef PLATFORM_PC
+    // The 3DS shows the HUD on its bottom screen
+    if (!gHideHud && !gPcHudElsewhere)
+#else
     if (!gHideHud)
+#endif
     {
         dst = (u16*)gOamData;
 

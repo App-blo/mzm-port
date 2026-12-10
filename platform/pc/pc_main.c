@@ -73,6 +73,7 @@ int32_t gPcViewLimitLeft = -0x10000;
 int32_t gPcViewLimitRight = 0x10000;
 /* OAM slots used by the HUD, written by the game's HUD code */
 int32_t gPcHudOamCount;
+int32_t gPcHudElsewhere;
 
 extern uint16_t gBg1XPosition;
 /* pc_game_hooks.c */

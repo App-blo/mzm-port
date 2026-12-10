@@ -105,6 +105,8 @@ extern int gPcWideClipLeft;
 extern int gPcWideClipRight;
 /* The first OAM slots belong to the HUD, which stays visible past those limits */
 extern int32_t gPcHudOamCount;
+/* The HUD is shown elsewhere (the 3DS bottom screen): the game draws none on the frame */
+extern int32_t gPcHudElsewhere;
 
 /* GBA key bits (active low in KEYINPUT) */
 #define PC_KEY_A      (1 << 0)
@@ -287,7 +289,9 @@ int PcGameRandoSeed(uint32_t* seed);
 uint32_t PcRandoFreshSeed(void);
 void PcGameRefreshTilemaps(void);
 /* pc_game_map.c: the area map for the 3DS bottom screen */
+int PcGameBottomMode(void);
 int PcGameMapInfo(int* area, int* x, int* y);
+int PcGameEnergy(int* energy, int* maxEnergy);
 const uint16_t* PcGameMapTiles(void);
 int PcGameMapEmpty(uint16_t entry);
 void PcGameMapDrawTile(uint32_t* dst, int pitch, uint16_t entry);
@@ -295,7 +299,9 @@ void PcGameMapDrawTile(uint32_t* dst, int pitch, uint16_t entry);
 int PcGameWeapons(int* ammo, int* maxAmmo, int* superSelected, int* morph, int* armed);
 void PcGameSelectSuperMissiles(int super);
 uint16_t PcGameArmKey(void);
-void PcGameDrawWeaponIcon(uint32_t* dst, int pitch, int weapon, int active, int scale);
+void PcGameDrawEnergyDigit(uint32_t* dst, int pitch, int digit, int scale);
+void PcGameDrawEnergyTank(uint32_t* dst, int pitch, int full, int scale);
+void PcGameDrawWeaponIcon(uint32_t* dst, int pitch, int weapon, int active, int scale, int upright);
 
 /* ---- Settings (pc_config.c), saved in mzm.ini next to the game ---- */
 enum PcFilter {

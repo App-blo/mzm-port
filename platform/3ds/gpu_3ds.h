@@ -16,29 +16,28 @@ void PcGpuShowMenu(const uint32_t* menu, int w, float scale, int filter);
 void PcGpuReadFrame(uint32_t* out, int w);
 int PcGpuDrawCalls(void);
 /*
- * The bottom screen (bottom_3ds.c): a map texture and a bar texture, RGB565 in the GPU's tiled
- * layout (8x8 blocks of 64 texels, Z-ordered inside). The map texture holds the 32 x 32 cells of
- * the map in its top left BOTTOM_MAP_PX x BOTTOM_MAP_PX texels.
+ * The bottom screen (bottom_3ds.c): its interface (BOTTOM_UI_TEX_W x BOTTOM_UI_TEX_H, the screen
+ * in its top left) and the map's 32 x 32 cells (BOTTOM_MAP_TEX_W x BOTTOM_MAP_TEX_H), RGB565 in
+ * the GPU's tiled layout: 8x8 blocks of 64 texels, Z-ordered inside.
  */
-#define BOTTOM_MAP_TEX_W 512
+#define BOTTOM_UI_TEX_W 512
+#define BOTTOM_UI_TEX_H 256
+#define BOTTOM_MAP_TEX_W 256
 #define BOTTOM_MAP_TEX_H 256
-#define BOTTOM_BAR_TEX_W 512
-#define BOTTOM_BAR_TEX_H 32
-#define BOTTOM_SIDE_TEX_W 64
-#define BOTTOM_SIDE_TEX_H 256
-#define BOTTOM_MAP_PX 256
-/* On the screen: the map above the bar, the side panel on its right */
-#define BOTTOM_MAP_H 216
-#define BOTTOM_MAP_W 256
 /* The textures, to write into (waits for the GPU to be done with them), and their flush */
+uint16_t* PcGpuBottomUi(void);
 uint16_t* PcGpuBottomMap(void);
-uint16_t* PcGpuBottomBar(void);
-uint16_t* PcGpuBottomSide(void);
-void PcGpuBottomFlush(int map, int bar, int side);
-/*
- * Next frame, the bottom screen shows the map texture from texel (mapX, mapY), enlarged `zoom`
- * times, with a marker of `color` (0xAABBGGRR, screen pixels) when mw > 0
- */
-void PcGpuSetBottom(int mapX, int mapY, int zoom, int mx, int my, int mw, int mh, uint32_t color);
+void PcGpuBottomFlush(int ui, int map);
+/* What the bottom screen shows */
+struct PcBottomView
+{
+    int show;                       /* 0: black */
+    int viewX, viewY, viewW, viewH; /* where the map goes on the screen */
+    int mapX, mapY, zoom;           /* the map's texel at its top left, and how much bigger */
+    int markerX, markerY, markerW, markerH; /* a rectangle over it, when markerW > 0 */
+    uint32_t markerColor;           /* 0xAABBGGRR */
+};
+/* Next frame, the bottom screen shows `view` (and keeps showing it) */
+void PcGpuSetBottom(const struct PcBottomView* view);
 
 #endif
