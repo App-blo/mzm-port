@@ -319,9 +319,13 @@ void PcBottomFrame(unsigned frame)
     struct PcBottomView view;
     int mode = PcGameBottomMode(), area, x, y, changed = 0;
 
-    /* Pause screens: the screen keeps what it showed */
+    /* Pause screens and cutscenes: the game draws itself on this screen; the interface comes back after */
+    PcGpuSetGameScreen(mode == 2, PcGameSteady() && (frame & 3) == 0);
     if (mode == 2)
+    {
+        sViewSent = 0;
         return;
+    }
 
     memset(&view, 0, sizeof(view));
     if (mode == 1 && PcGameMapInfo(&area, &x, &y))
@@ -378,7 +382,10 @@ int PcBottomTouch(int x, int y)
 {
     int ammo[WEAPON_COUNT], maxAmmo[WEAPON_COUNT], superSelected, morph, armed, weapon;
 
-    /* Outside gameplay the screen is black: any touch opens the options */
+    /* The game on this screen: the touch is its own. Elsewhere outside gameplay, the screen is
+       black: any touch opens the options */
+    if (PcGameBottomMode() == 2)
+        return 0;
     if (PcGameBottomMode() != 1)
         return 1;
     if (x < BUTTON_X)

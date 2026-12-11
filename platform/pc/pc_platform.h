@@ -290,6 +290,7 @@ uint32_t PcRandoFreshSeed(void);
 void PcGameRefreshTilemaps(void);
 /* pc_game_map.c: the area map for the 3DS bottom screen */
 int PcGameBottomMode(void);
+int PcGameSteady(void);
 int PcGameMapInfo(int* area, int* x, int* y);
 int PcGameEnergy(int* energy, int* maxEnergy);
 const uint16_t* PcGameMapTiles(void);

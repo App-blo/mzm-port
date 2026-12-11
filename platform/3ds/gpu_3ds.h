@@ -37,6 +37,9 @@ struct PcBottomView
     int markerX, markerY, markerW, markerH; /* a rectangle over it, when markerW > 0 */
     uint32_t markerColor;           /* 0xAABBGGRR */
 };
+/* Where the game draws: on the bottom screen, 1:1, with the top showing the last gameplay frame
+   blurred and darkened; else on the top. `blurCapture`: this frame is gameplay to keep for that */
+void PcGpuSetGameScreen(int onBottom, int blurCapture);
 /* Next frame, the bottom screen shows `view` (and keeps showing it) */
 void PcGpuSetBottom(const struct PcBottomView* view);
 

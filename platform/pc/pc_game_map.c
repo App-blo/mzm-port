@@ -31,14 +31,27 @@
 #define MAP_TILES_FIRST_PART (sizeof(sMinimapTilesGfx) / 32)
 #define MAP_TILES_COUNT (MAP_TILES_FIRST_PART + sizeof(sPauseScreen_40f4c4) / 32)
 
-/* What the bottom screen shows: 0 nothing, 1 gameplay, 2 what it showed last (the pause screen) */
+/* What the bottom screen shows: 0 nothing, 1 gameplay, 2 the game itself (the pause screens, the cutscenes) */
 int PcGameBottomMode(void)
 {
+#ifdef MZM_BOTTOM_DEMO_SWAP
+    /* Test builds: the demos take turns on each screen, 5 s each */
+    static int sTestFrames;
+
+    if (gMainGameMode == GM_DEMO)
+        return ((sTestFrames++ / 300) & 1) ? 2 : 1;
+#endif
     if (PC_IN_GAMEPLAY())
         return 1;
-    if (gMainGameMode == GM_MAP_SCREEN)
+    if (gMainGameMode == GM_MAP_SCREEN || gMainGameMode == GM_CUTSCENE)
         return 2;
     return 0;
+}
+
+/* Whether the frame is plain gameplay: no fade, no room loading */
+int PcGameSteady(void)
+{
+    return PC_IN_GAMEPLAY() && gSubGameMode1 == SUB_GAME_MODE_PLAYING;
 }
 
 /* During gameplay: the current area and the map cell Samus is in */
