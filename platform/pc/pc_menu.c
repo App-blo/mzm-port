@@ -226,12 +226,21 @@ static const struct PcWideChoice sWideChoices[] = {
     { 80, 0, "ANCHA X1" },
     { 0, 0, "GBA X1" },
 #else
+    /* The width of the window or screen */
+    { PC_WIDE_AUTO, 0, "AUTO" },
     { 0, 0, "GBA 3:2" },
     { 8, 0, "16:10" },
     { 22, 0, "16:9" },
     { 66, 0, "21:9" },
 #endif
 };
+
+/* Choice picked when the current margin is none of the above (a custom value in mzm.ini) */
+#ifdef PC_HOST_3DS
+#define WIDE_CHOICE_DEFAULT 2
+#else
+#define WIDE_CHOICE_DEFAULT 0
+#endif
 
 #define WIDE_CHOICE_COUNT (int)(sizeof(sWideChoices) / sizeof(sWideChoices[0]))
 
@@ -382,14 +391,14 @@ static void PcMenuChange(int delta)
         case ITEM_SCREEN:
             index = PcWideChoiceIndex();
             if (index < 0)
-                index = 2;
+                index = WIDE_CHOICE_DEFAULT;
             else
                 index = (index + delta + WIDE_CHOICE_COUNT) % WIDE_CHOICE_COUNT;
             gPcConfig.wideMargin = sWideChoices[index].margin;
 #ifdef PC_HOST_3DS
             gPcConfig.scale = sWideChoices[index].scale;
 #endif
-            PcSetWideMargin(gPcConfig.wideMargin);
+            PcWideApplyConfig();
             break;
 
         case ITEM_FILTER:

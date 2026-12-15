@@ -314,7 +314,7 @@ enum PcFilter {
 };
 
 struct PcConfig {
-    int wideMargin;       /* widescreen pixels per side, 0 = off */
+    int wideMargin;       /* widescreen pixels per side, 0 = off, PC_WIDE_AUTO = from the window */
     int scale;            /* 3DS: 1 = the image is enlarged 1.5x to fill the screen, 0 = 1:1 */
     int filter;           /* enum PcFilter */
     int colorCorrection;  /* reproduce the colors of the GBA's LCD */
@@ -405,7 +405,17 @@ int PcGameLanguageCount(void);
 void PcGameApplyLanguage(int language);
 
 /* ---- Widescreen at runtime (pc_main.c) ---- */
+/* gPcConfig.wideMargin value: the margin follows the shape of the window or screen */
+#define PC_WIDE_AUTO (-1)
 void PcSetWideMargin(int margin);
+/* Margin that fills an output of outW x outH with the game's 160 lines (0 if narrower than 3:2) */
+int PcWideMarginForOutput(int outW, int outH);
+/* The host's output size changed (window, fullscreen): in automatic mode the margin follows it */
+void PcWideSetOutputSize(int w, int h);
+/* Applies gPcConfig.wideMargin now (options menu), using the last output size in automatic mode */
+void PcWideApplyConfig(void);
+/* Whether the margin follows the output size (automatic setting, not fixed by MZM_WIDE) */
+int PcWideIsAuto(void);
 
 /* ---- Host backend (pc_host_sdl.c / pc_host_headless.c) ---- */
 int PcHostInit(void);

@@ -58,7 +58,9 @@ static PcPixel sFrameBuffer[PC_MAX_SCREEN_W * GBA_SCREEN_H];
 
 /*
  * Widescreen. The margin (pixels per side, 0 = off) comes from mzm.ini / the options menu, or
- * MZM_WIDE. The default, 22, gives 284x160: about 16:9. Only gameplay is widened; the game reads
+ * MZM_WIDE. On PC the default is automatic (PC_WIDE_AUTO): the host reports the size of the
+ * window or screen and the margin fills it. Until it does, and on hosts that never do, the
+ * margin is 22: 284x160, about 16:9. Only gameplay is widened; the game reads
  * gPcWideMargin (include/pc_widescreen.h) to widen its camera, tilemap streaming and sprite culling.
  */
 
@@ -94,11 +96,42 @@ static int PcClampWideMargin(int margin)
     return margin;
 }
 
+/* Margin used in automatic mode before the host reports its output size */
+#define PC_WIDE_AUTO_DEFAULT 22
+
+/* MZM_WIDE fixes the margin, whatever the settings say */
+static int sWideEnvFixed;
+/* Last output size the host reported (0 = none yet) */
+static int sOutputW;
+static int sOutputH;
+
+int PcWideIsAuto(void)
+{
+    return !sWideEnvFixed && gPcConfig.wideMargin == PC_WIDE_AUTO;
+}
+
+int PcWideMarginForOutput(int outW, int outH)
+{
+    int viewW;
+
+    if (outW <= 0 || outH <= 0)
+        return 0;
+    /* The game keeps its 160 lines: the width those lines span at the output's shape */
+    viewW = (int)((int64_t)outW * GBA_SCREEN_H / outH);
+    return PcClampWideMargin((viewW - GBA_SCREEN_W) / 2);
+}
+
 static void PcWideInit(void)
 {
     const char* env = getenv("MZM_WIDE");
 
-    gPcWideMargin = PcClampWideMargin(env != NULL ? atoi(env) : gPcConfig.wideMargin);
+    sWideEnvFixed = env != NULL;
+    if (sWideEnvFixed)
+        gPcWideMargin = PcClampWideMargin(atoi(env));
+    else if (gPcConfig.wideMargin == PC_WIDE_AUTO)
+        gPcWideMargin = PC_WIDE_AUTO_DEFAULT;
+    else
+        gPcWideMargin = PcClampWideMargin(gPcConfig.wideMargin);
     gPcScreenW = GBA_SCREEN_W + 2 * gPcWideMargin;
 }
 
@@ -119,6 +152,28 @@ void PcSetWideMargin(int margin)
     gPcScreenW = GBA_SCREEN_W + 2 * gPcWideMargin;
     /* The tilemaps only hold the columns the old width needed */
     PcGameRefreshTilemaps();
+}
+
+void PcWideSetOutputSize(int w, int h)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    sOutputW = w;
+    sOutputH = h;
+    if (PcWideIsAuto())
+        PcSetWideMargin(PcWideMarginForOutput(w, h));
+}
+
+void PcWideApplyConfig(void)
+{
+    /* A choice made in the menu replaces MZM_WIDE */
+    sWideEnvFixed = 0;
+    if (!PcWideIsAuto())
+        PcSetWideMargin(gPcConfig.wideMargin);
+    else if (sOutputW > 0)
+        PcSetWideMargin(PcWideMarginForOutput(sOutputW, sOutputH));
+    else
+        PcSetWideMargin(PC_WIDE_AUTO_DEFAULT);
 }
 
 /* Decides whether the margins are drawn this frame and converts the camera limits to pixels */

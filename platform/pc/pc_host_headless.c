@@ -6,6 +6,7 @@
  *   MZM_SHOTS=a,b,c        save build/shots/frame_XXXXX.bmp at those frames
  *   MZM_INPUT=f:keys,...   from frame f hold keys (letters A B S=start E=select U D L R l r), e.g. 300:S,310:
  *   MZM_WAV=path           record the audio output to a 48 kHz stereo WAV file
+ *   MZM_OUTPUT=WxH         simulate a window or screen of that size (automatic widescreen)
  */
 #ifdef PC_NO_SDL
 #include <stdio.h>
@@ -264,9 +265,19 @@ static void PcWriteTestShots(const uint32_t* frame)
 int PcHostInit(void)
 {
     const char* frames = getenv("MZM_FRAMES");
+    const char* output = getenv("MZM_OUTPUT");
 
     if (frames)
         sMaxFrames = (uint32_t)strtoul(frames, NULL, 10);
+    if (output)
+    {
+        int w = 0, h = 0;
+
+        if (sscanf(output, "%dx%d", &w, &h) == 2)
+            PcWideSetOutputSize(w, h);
+        else
+            fprintf(stderr, "headless: MZM_OUTPUT must be WxH, got %s\n", output);
+    }
     if (getenv("MZM_WAV"))
     {
         sWav = fopen(getenv("MZM_WAV"), "wb");

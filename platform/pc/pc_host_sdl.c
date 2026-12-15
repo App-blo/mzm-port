@@ -221,8 +221,12 @@ void PcHostApplyConfig(void)
     {
         int w = resW, h = resH;
 
-        /* An automatic window follows the screen width (widescreen setting) */
-        if (!modeChanged && !resChanged && (resW != 0 || gPcScreenW == sAppliedScreenW))
+        /*
+         * An automatic window follows the screen width (fixed widescreen setting). With the
+         * automatic setting it is the other way round: the window's size sets the width, so a
+         * new width must not resize the window again
+         */
+        if (!modeChanged && !resChanged && (resW != 0 || gPcScreenW == sAppliedScreenW || PcWideIsAuto()))
             return;
 
         if (modeChanged)
@@ -288,6 +292,14 @@ int PcHostInit(void)
     }
 
     PcListResolutions();
+
+    /* Automatic widescreen: start with the screen's shape, so the first window already has it */
+    {
+        SDL_DisplayMode desktop;
+
+        if (SDL_GetDesktopDisplayMode(0, &desktop) == 0)
+            PcWideSetOutputSize(desktop.w, desktop.h);
+    }
 
     /* Created as a window, PcHostApplyConfig then sets the configured mode */
     sWindow = SDL_CreateWindow("Metroid Zero Mission PC",
@@ -575,6 +587,12 @@ static void PcPollEvents(void)
         {
             case SDL_QUIT:
                 sQuit = 1;
+                break;
+
+            case SDL_WINDOWEVENT:
+                /* Resized, maximized, fullscreen: the automatic widescreen fills the new shape */
+                if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
+                    PcWideSetOutputSize(event.window.data1, event.window.data2);
                 break;
 
             case SDL_KEYDOWN:
