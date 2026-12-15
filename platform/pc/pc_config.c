@@ -15,7 +15,7 @@ struct PcConfig gPcConfig = {
     /* smoothed: at 1.5x, nearest makes GBA pixels alternately 2 and 1 screen pixels wide */
     .filter = PC_FILTER_SMOOTH,
 #else
-    .wideMargin = 22,
+    .wideMargin = PC_WIDE_AUTO,
     .filter = PC_FILTER_NONE,
 #endif
     .colorCorrection = 0,
@@ -53,7 +53,7 @@ struct PcConfigKey {
 };
 
 static const struct PcConfigKey sKeys[] = {
-    { "widescreen", &gPcConfig.wideMargin, 0, (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2 },
+    { "widescreen", &gPcConfig.wideMargin, PC_WIDE_AUTO, (PC_MAX_SCREEN_W - GBA_SCREEN_W) / 2 },
     { "scale", &gPcConfig.scale, 0, 1 },
     { "filter", &gPcConfig.filter, 0, PC_FILTER_COUNT - 1 },
     { "color_correction", &gPcConfig.colorCorrection, 0, 1 },
@@ -155,7 +155,7 @@ void PcConfigSave(void)
     }
 
     fprintf(f, "# Metroid Zero Mission PC settings (also editable from the in-game menu, Esc)\n");
-    fprintf(f, "# widescreen: extra pixels on each side of the screen (0 = GBA, 22 = 16:9)\n");
+    fprintf(f, "# widescreen: -1 = automatic (fills the window), or extra pixels on each side (0 = GBA, 22 = 16:9)\n");
     fprintf(f, "# filter: 0 = none, 1 = smooth (xBR style), 2 = scanlines, 3 = LCD grid\n");
     fprintf(f, "# resolution: 0 x 0 = automatic\n");
     fprintf(f, "# language: 0 = the system's, 1 = English, 2 = German, 3 = French, 4 = Italian, 5 = Spanish\n");

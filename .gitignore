@@ -39,3 +39,4 @@ mzm.ini
 run.txt
 crash.txt
 *.suspend
+mzm-headless

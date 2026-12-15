@@ -40,6 +40,14 @@ make -f platform/pc/Makefile -j
 make -f platform/pc/Makefile TARGET=win32 -j
 ```
 
+Widescreen on PC is automatic by default: the game keeps its 160 lines and the view widens to
+fill the shape of the window or screen (3440x1440 shows 382 pixels, 1920x1080 shows 284),
+following it when the window is resized or goes fullscreen. In `mzm.ini`, `widescreen = -1`
+is automatic and `widescreen = N` fixes N extra pixels on each side (0 = GBA, 22 = 16:9, at
+most 80). The options menu (Esc) offers AUTO and the fixed sizes. `MZM_WIDE=N` fixes the margin
+from the environment. `tests/widescreen_auto.sh` checks it with the headless runner, which
+simulates a screen with `MZM_OUTPUT=WxH`.
+
 3DS (devkitARM with libctru and citro3d; `makerom` and `bannertool` for the CIA):
 
 ```
