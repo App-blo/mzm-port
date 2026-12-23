@@ -18,6 +18,7 @@
 #include "pc_platform.h"
 #include "gpu_3ds.h"
 #include "bottom_3ds.h"
+#include "pause_wide_3ds.h"
 
 #define BOTTOM_W 320
 #define BOTTOM_H 240
@@ -189,13 +190,12 @@ static void PcDrawButton(int i, int owned, int on, int picked, int ammo)
     PcCommit(BUTTON_X, y, BUTTON_W, BUTTON_H);
 }
 
-/* The parts that never change: the background, the map's frame, the MENU button */
+/* The parts that never change: the background, the map's frame (the options open from the pause
+   screen, with L) */
 static void PcDrawStatic(void)
 {
     PcFill(0, 0, BOTTOM_W, BOTTOM_H, COLOR_SCREEN);
     PcPanel(LEFT_X, MAP_Y, LEFT_W, MAP_H, COLOR_FRAME, COLOR_PANEL);
-    PcPanel(BUTTON_X, MENU_Y, BUTTON_W, MENU_H, COLOR_FRAME, COLOR_BUTTON);
-    PcText(BUTTON_X + (BUTTON_W - PcTextWidthScaled("MENU", 2)) / 2, MENU_Y + (MENU_H - 14) / 2, "MENU", COLOR_TEXT);
     PcCommit(0, 0, BOTTOM_W, BOTTOM_H);
 }
 
@@ -267,14 +267,14 @@ static void PcEmptyCell(uint32_t* cell)
         cell[i] = (i < CELL || i % CELL == 0) ? COLOR_GRID : COLOR_PANEL;
 }
 
-/* Redraws up to CELLS_PER_FRAME cells that differ from `tiles`; whether any was */
-static int PcUpdateCells(const uint16_t* tiles)
+/* Redraws up to `limit` cells that differ from `tiles`; whether any was */
+static int PcUpdateCells(const uint16_t* tiles, int limit)
 {
     uint16_t* tex = NULL;
     uint32_t cell[CELL * CELL];
     int i, x, y, drawn = 0;
 
-    for (i = 0; i < MAP_SIZE * MAP_SIZE && drawn < CELLS_PER_FRAME; i++)
+    for (i = 0; i < MAP_SIZE * MAP_SIZE && drawn < limit; i++)
     {
         uint16_t entry = tiles != NULL ? tiles[i] : CELL_UNDRAWN;
 
@@ -312,6 +312,69 @@ static int PcClamp(int v, int lo, int hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
+/* ---------------------------------------------------------------- The pause screen's map */
+
+/* The pause screen's map with the game's own graphics, extended to this screen, as drawn */
+static uint32_t sPauseUi[PAUSE_WIDE_W * PAUSE_WIDE_H];
+static uint16_t sPauseMap[PAUSE_MAP_TEX_W * PAUSE_MAP_TEX_W];
+
+static void PcPauseWideFrame(struct PcBottomView* view)
+{
+    uint16_t grid[CELL * CELL];
+    /* Where each texel of a block goes: a block is 64 texels in a row in the texture */
+    static uint8_t order[CELL * CELL];
+    int flags, i, k;
+
+    if (order[1] == 0)
+        for (i = 0; i < CELL * CELL; i++)
+            order[i] = (uint8_t)PcTexel(CELL, i % CELL, i / CELL);
+
+    view->pause = 1;
+    view->show = PcPauseWideView(&view->pauseX, &view->pauseY, &view->pauseZoom, &view->pauseFade);
+    if (!view->show)
+        return;
+    flags = PcPauseWideRender(sPauseUi, sPauseMap, grid);
+    if (flags & PAUSE_UI)
+    {
+        uint32_t* tex = PcGpuPauseUi();
+
+        for (i = 0; i < (PAUSE_WIDE_W / CELL) * (PAUSE_WIDE_H / CELL); i++)
+        {
+            int x = i % (PAUSE_WIDE_W / CELL) * CELL, y = i / (PAUSE_WIDE_W / CELL) * CELL;
+            uint32_t* to = &tex[PcTexel(BOTTOM_UI_TEX_W, x, y)];
+            const uint32_t* from = &sPauseUi[y * PAUSE_WIDE_W + x];
+
+            if (gPcPauseWideDirty[i])
+                for (k = 0; k < CELL * CELL; k++)
+                    to[order[k]] = from[(k / CELL) * PAUSE_WIDE_W + k % CELL];
+        }
+    }
+    if (flags & PAUSE_MAP)
+    {
+        uint16_t* tex = PcGpuPauseMap();
+
+        for (i = 0; i < PAUSE_MAP_CELLS * PAUSE_MAP_CELLS; i++)
+        {
+            int x = i % PAUSE_MAP_CELLS * CELL, y = i / PAUSE_MAP_CELLS * CELL;
+            uint16_t* to = &tex[PcTexel(PAUSE_MAP_TEX_W, x, y)];
+            const uint16_t* from = &sPauseMap[y * PAUSE_MAP_TEX_W + x];
+
+            if (gPcPauseMapDirty[i])
+                for (k = 0; k < CELL * CELL; k++)
+                    to[order[k]] = from[(k / CELL) * PAUSE_MAP_TEX_W + k % CELL];
+        }
+    }
+    if (flags & PAUSE_GRID)
+    {
+        uint16_t* tex = PcGpuPauseGrid();
+
+        for (k = 0; k < CELL * CELL; k++)
+            tex[order[k]] = grid[k];
+    }
+    if (flags)
+        PcGpuPauseFlush(flags & PAUSE_MAP, flags & PAUSE_GRID, flags & PAUSE_UI);
+}
+
 /* ---------------------------------------------------------------- Frame */
 
 void PcBottomFrame(unsigned frame)
@@ -319,15 +382,29 @@ void PcBottomFrame(unsigned frame)
     struct PcBottomView view;
     int mode = PcGameBottomMode(), area, x, y, changed = 0;
 
-    /* Pause screens and cutscenes: the game draws itself on this screen; the interface comes back after */
-    PcGpuSetGameScreen(mode == 2, PcGameSteady() && (frame & 3) == 0);
-    if (mode == 2)
+    memset(&view, 0, sizeof(view));
+    /* The pause screen's map: the game's own, extended to this screen */
+    if (mode == 2 && PcGamePauseWide())
+    {
+        PcGpuSetGameScreen(PC_GAME_BOTTOM_VIEW, 0);
+        PcPauseWideFrame(&view);
+        sShownView = view;
+        sViewSent = 0;
+        PcGpuSetBottom(&view);
+        return;
+    }
+
+    /* Other pause screens and cutscenes: the game draws itself on this screen; the interface comes back after */
+    PcGpuSetGameScreen(mode == 2 ? PC_GAME_BOTTOM_1X : (mode == 3 ? PC_GAME_BOTTOM_FIT : PC_GAME_TOP),
+        PcGameSteady() && (frame & 3) == 0);
+    if (mode != 2)
+        PcPauseWideClosed();
+    if (mode >= 2)
     {
         sViewSent = 0;
         return;
     }
 
-    memset(&view, 0, sizeof(view));
     if (mode == 1 && PcGameMapInfo(&area, &x, &y))
     {
         /* Samus's cell in the middle, unless the map's edge is closer */
@@ -351,7 +428,7 @@ void PcBottomFrame(unsigned frame)
             sViewY = PcEase(sViewY, targetY);
         }
         changed |= PcUpdateUi(area);
-        changed |= PcUpdateCells(PcGameMapTiles());
+        changed |= PcUpdateCells(PcGameMapTiles(), CELLS_PER_FRAME);
 
         view.show = 1;
         view.viewX = VIEW_X;
@@ -384,14 +461,12 @@ int PcBottomTouch(int x, int y)
 
     /* The game on this screen: the touch is its own. Elsewhere outside gameplay, the screen is
        black: any touch opens the options */
-    if (PcGameBottomMode() == 2)
+    if (PcGameBottomMode() >= 2)
         return 0;
     if (PcGameBottomMode() != 1)
         return 1;
     if (x < BUTTON_X)
         return 0;
-    if (y >= MENU_Y)
-        return 1;
     if (!PcGameWeapons(ammo, maxAmmo, &superSelected, &morph, &armed))
         return 0;
 

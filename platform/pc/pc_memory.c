@@ -14,6 +14,8 @@ uint8_t gPcVram[PC_VRAM_SIZE] ALIGNED;
 uint8_t gPcOam[PC_OAM_SIZE] ALIGNED;
 uint8_t gPcSram[PC_SRAM_SIZE] ALIGNED;
 uint32_t gPcVramDirty[PC_VRAM_DIRTY_WORDS];
+/* Counts the marked writes to VRAM: unchanged, nothing was written */
+uint32_t gPcVramWrites;
 
 void PcVramTouch(const volatile void* dst, unsigned int bytes)
 {
@@ -26,6 +28,7 @@ void PcVramTouch(const volatile void* dst, unsigned int bytes)
     end = start + bytes;
     if (end > PC_VRAM_SIZE)
         end = PC_VRAM_SIZE;
+    gPcVramWrites++;
     for (bit = (uint32_t)(start >> 5); bit <= (uint32_t)((end - 1) >> 5); bit++)
         gPcVramDirty[bit >> 5] |= 1u << (bit & 31);
 }
@@ -34,6 +37,7 @@ void PcVramTouchAll(void)
 {
     int i;
 
+    gPcVramWrites++;
     for (i = 0; i < PC_VRAM_DIRTY_WORDS; i++)
         gPcVramDirty[i] = 0xFFFFFFFF;
 }

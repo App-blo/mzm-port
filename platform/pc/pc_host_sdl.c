@@ -755,7 +755,7 @@ uint16_t PcHostPresent(const uint32_t* frame)
 
     keys = PcKeyboardKeys() | PcPadKeys();
     sSuppressedKeys &= keys;
-    return keys & ~sSuppressedKeys;
+    return PcMenuGameKeys(keys & ~sSuppressedKeys);
 }
 
 int PcHostShouldQuit(void)

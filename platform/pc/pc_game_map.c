@@ -19,6 +19,9 @@
 #include "constants/samus.h"
 #include "structs/samus.h"
 #include "data/hud_data.h"
+#include "temp_globals.h"
+#include "data/shortcut_pointers.h"
+#include "structs/menus/pause_screen.h"
 
 /* Test builds (MZM_BOTTOM_DEMO): the title screen's demos count as gameplay */
 #ifdef MZM_BOTTOM_DEMO
@@ -31,7 +34,8 @@
 #define MAP_TILES_FIRST_PART (sizeof(sMinimapTilesGfx) / 32)
 #define MAP_TILES_COUNT (MAP_TILES_FIRST_PART + sizeof(sPauseScreen_40f4c4) / 32)
 
-/* What the bottom screen shows: 0 nothing, 1 gameplay, 2 the game itself (the pause screens, the cutscenes) */
+/* What the bottom screen shows: 0 nothing, 1 gameplay, the game itself: 2 the pause screens (1:1),
+   3 the cutscenes (enlarged) */
 int PcGameBottomMode(void)
 {
 #ifdef MZM_BOTTOM_DEMO_SWAP
@@ -39,13 +43,57 @@ int PcGameBottomMode(void)
     static int sTestFrames;
 
     if (gMainGameMode == GM_DEMO)
-        return ((sTestFrames++ / 300) & 1) ? 2 : 1;
+        return ((sTestFrames++ / 300) & 1) ? 2 + ((sTestFrames / 600) & 1) : 1;
 #endif
     if (PC_IN_GAMEPLAY())
         return 1;
-    if (gMainGameMode == GM_MAP_SCREEN || gMainGameMode == GM_CUTSCENE)
+    if (gMainGameMode == GM_MAP_SCREEN)
         return 2;
+    if (gMainGameMode == GM_CUTSCENE)
+        return 3;
     return 0;
+}
+
+/* Whether the pause screen shows a map (its area's or the world's): L there is the easy sleep */
+int PcGamePauseOnMap(void)
+{
+    return gMainGameMode == GM_MAP_SCREEN && PAUSE_SCREEN_DATA.stateInfo.state == PAUSE_SCREEN_STATE_MAP_SCREEN &&
+        !(PAUSE_SCREEN_DATA.typeFlags & (PAUSE_SCREEN_TYPE_CHOZO_STATUE_HINT | PAUSE_SCREEN_TYPE_DOWNLOADING_MAP));
+}
+
+/*
+ * Whether the pause screen shows its map plainly (not the world map, the status screen, a
+ * download or a hint), or is still black while it opens
+ */
+int PcGamePauseWide(void)
+{
+    u16 bldcnt;
+
+    if (gMainGameMode != GM_MAP_SCREEN)
+        return FALSE;
+    if (PAUSE_SCREEN_DATA.stateInfo.state == PAUSE_SCREEN_STATE_MAP_SCREEN && !PAUSE_SCREEN_DATA.onWorldMap &&
+        !(PAUSE_SCREEN_DATA.typeFlags & (PAUSE_SCREEN_TYPE_CHOZO_STATUE_HINT | PAUSE_SCREEN_TYPE_DOWNLOADING_MAP)))
+        return TRUE;
+
+    /* The first frame: the screen is faded to black while the pause screen loads */
+    bldcnt = READ_16(REG_BLDCNT);
+    return (bldcnt & BLDCNT_BRIGHTNESS_DECREASE_EFFECT) == BLDCNT_BRIGHTNESS_DECREASE_EFFECT && (bldcnt & 0x3F) == 0x3F &&
+        READ_16(REG_BLDY) >= BLDY_MAX_VALUE;
+}
+
+/* First OAM slot of the pause screen's sprites placed on the map (set by PauseScreenProcessOam) */
+u8 gPcPauseMapOamStart = 128;
+/* The arrows of the pause screen's map (PAUSE_ARROW_*, read by PauseScreenUpdateMapArrows) */
+u8 gPcPauseArrows;
+
+/* The area whose map the pause screen shows, and the cell Samus is in (-1: in another area) */
+int PcGamePauseArea(int* samusX, int* samusY)
+{
+    int here = PAUSE_SCREEN_DATA.currentArea == gCurrentArea;
+
+    *samusX = here ? gMinimapX : -1;
+    *samusY = here ? gMinimapY : -1;
+    return PAUSE_SCREEN_DATA.currentArea;
 }
 
 /* Whether the frame is plain gameplay: no fade, no room loading */

@@ -32,6 +32,7 @@ extern uint8_t gPcVram[PC_VRAM_SIZE];
 extern uint32_t gPcVramDirty[PC_VRAM_DIRTY_WORDS];
 void PcVramTouch(const volatile void* dst, unsigned int bytes);
 void PcVramTouchAll(void);
+extern uint32_t gPcVramWrites;
 extern uint8_t gPcOam[PC_OAM_SIZE];
 extern uint8_t gPcSram[PC_SRAM_SIZE];
 
@@ -291,6 +292,12 @@ void PcGameRefreshTilemaps(void);
 /* pc_game_map.c: the area map for the 3DS bottom screen */
 int PcGameBottomMode(void);
 int PcGameSteady(void);
+int PcGamePauseWide(void);
+int PcGamePauseArea(int* samusX, int* samusY);
+/* Which arrows the pause screen's map shows, or 0: the game decides */
+enum { PAUSE_ARROW_RIGHT = 1, PAUSE_ARROW_LEFT = 2, PAUSE_ARROW_UP = 4, PAUSE_ARROW_DOWN = 8, PAUSE_ARROWS_ON = 0x10 };
+extern uint8_t gPcPauseArrows;
+int PcGamePauseOnMap(void);
 int PcGameMapInfo(int* area, int* x, int* y);
 int PcGameEnergy(int* energy, int* maxEnergy);
 const uint16_t* PcGameMapTiles(void);
@@ -323,6 +330,7 @@ struct PcConfig {
     int resolutionH;
     int volume;           /* 0 to 100 */
     int language;         /* 0 = the system's language, 1 = English ... 5 = Spanish (European version) */
+    int mapZoom;          /* 3DS: how much bigger the pause screen's map is, 1 or 2 */
     int suspend;          /* 1 = closing during gameplay saves a suspend point */
     int randoSeed;        /* Randomizer: seed of new random games, 0 = a new one each time */
     int randoPool;        /* Randomizer: what is shuffled (enum PcRandoPool) */
@@ -373,6 +381,7 @@ void PcMenuOpen(void);
 /* Opens the menu on one section; the host runs it at the end of the frame */
 void PcMenuOpenSection(int section);
 int PcMenuIsOpen(void);
+uint16_t PcMenuGameKeys(uint16_t keys);
 /* Whether the menu waits for a key or button to assign to a control */
 int PcMenuIsWaitingBind(void);
 /* Whether the randomizer section closed with START (and forgets it) */
@@ -383,6 +392,7 @@ void PcMenuBind(int device, int code);
 void PcMenuInput(int input);
 /* Draws the menu over a darkened frame, dst is gPcScreenW x GBA_SCREEN_H */
 void PcMenuDraw(uint32_t* dst);
+void PcMenuDrawSized(uint32_t* dst, int w, int h);
 /* Text in the menu's font into any ABGR8888 buffer (w x h, `pitch` pixels a row), `scale` times bigger */
 void PcDrawTextScaled(uint32_t* dst, int pitch, int w, int h, int x, int y, const char* text, uint32_t color, int scale);
 int PcTextWidthScaled(const char* text, int scale);

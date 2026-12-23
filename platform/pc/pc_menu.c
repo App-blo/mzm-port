@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "pc_platform.h"
+#include "pc_menu_view.h"
 
 /* ---------------------------------------------------------------- Font */
 
@@ -114,14 +115,17 @@ int PcTextWidthScaled(const char* text, int scale)
     return ((int)strlen(text) * CHAR_ADVANCE - 1) * scale;
 }
 
+/* The canvas PcMenuDraw draws into, and how many times bigger it draws */
+static int sDrawW = GBA_SCREEN_W, sDrawH = GBA_SCREEN_H, sDrawScale = 1;
+
 static void PcDrawText(uint32_t* dst, int x, int y, const char* text, uint32_t color)
 {
-    PcDrawTextScaled(dst, gPcScreenW, gPcScreenW, GBA_SCREEN_H, x, y, text, color, 1);
+    PcDrawTextScaled(dst, sDrawW, sDrawW, sDrawH, x, y, text, color, sDrawScale);
 }
 
 static int PcTextWidth(const char* text)
 {
-    return PcTextWidthScaled(text, 1);
+    return PcTextWidthScaled(text, sDrawScale);
 }
 
 /* ---------------------------------------------------------------- Menu */
@@ -143,6 +147,7 @@ enum PcMenuItem {
     ITEM_VOLUME,
     ITEM_LANGUAGE,
     ITEM_QUIT,
+    ITEM_TITLE,
     ITEM_BACK,
     ITEM_RESET_CONTROLS,
     ITEM_CONTROLS,
@@ -160,7 +165,7 @@ enum PcMenuItem {
 /* Items of each section: the full menu (Esc), and the ones opened from the game's options */
 static const int sItemsAll[] = {
     ITEM_RESUME, ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_VOLUME, ITEM_LANGUAGE,
-    ITEM_CONTROLS, ITEM_RANDOMIZER, ITEM_QUIT,
+    ITEM_CONTROLS, ITEM_RANDOMIZER, ITEM_TITLE, ITEM_QUIT,
 };
 static const int sItemsVideo[] = {
     ITEM_SCREEN, ITEM_FILTER, ITEM_COLOR, ITEM_MODE, ITEM_RESOLUTION, ITEM_BACK,
@@ -242,7 +247,12 @@ static const char* const sFilterNames[PC_FILTER_COUNT] = {
 static int sOpen;
 /* Index in the section's items */
 static int sSelected;
-static int sConfirmQuit;
+/* First item shown, when the section has more than fit */
+static int sScroll;
+/* The item waiting for a confirmation (ITEM_QUIT, ITEM_TITLE), or 0 */
+static int sConfirm;
+/* Frames left pressing the game's soft reset keys (back to the title) */
+static int sSoftResetFrames;
 static const struct PcMenuSectionInfo* sSection = &sSections[PC_MENU_SECTION_ALL];
 /* Items shown: the section's, without the ones this version of the game has no use for */
 static int sItems[16];
@@ -276,13 +286,19 @@ void PcMenuOpenSection(int section)
 
         if (sSection->items[i] == ITEM_LANGUAGE && PcGameLanguageCount() <= 1)
             continue;
+#ifdef PC_HOST_3DS
+        /* Windows and resolutions: the PC's */
+        if (sSection->items[i] == ITEM_MODE || sSection->items[i] == ITEM_RESOLUTION)
+            continue;
+#endif
         if (sSection->items[i] == ITEM_RANDO_CURRENT && !PcGameRandoSeed(&seed))
             continue;
         sItems[sItemCount++] = sSection->items[i];
     }
     sOpen = 1;
     sSelected = 0;
-    sConfirmQuit = 0;
+    sScroll = 0;
+    sConfirm = 0;
     sWaitingBind = -1;
     sReturnSection = -1;
     sSeedDigit = -1;
@@ -338,6 +354,15 @@ void PcMenuBind(int device, int code)
 void PcMenuOpen(void)
 {
     PcMenuOpenSection(PC_MENU_SECTION_ALL);
+}
+
+/* The game's buttons (GBA bits), with the soft reset keys while going back to the title */
+uint16_t PcMenuGameKeys(uint16_t keys)
+{
+    if (sSoftResetFrames == 0)
+        return keys;
+    sSoftResetFrames--;
+    return keys | 0x000F; /* A, B, SELECT, START */
 }
 
 int PcMenuIsOpen(void)
@@ -498,17 +523,24 @@ void PcMenuInput(int input)
         return;
     }
 
-    if (sConfirmQuit)
+    if (sConfirm)
     {
-        if (input == PC_MENU_ACCEPT)
+        if (input == PC_MENU_ACCEPT && sConfirm == ITEM_QUIT)
         {
             PcConfigSave();
             PcHostRequestQuit();
             sOpen = 0;
         }
+        else if (input == PC_MENU_ACCEPT)
+        {
+            /* Back to the title: the game's own soft reset (A + B + START + SELECT) */
+            sSoftResetFrames = 4;
+            sConfirm = 0;
+            PcMenuClose();
+        }
         else if (input == PC_MENU_BACK)
         {
-            sConfirmQuit = 0;
+            sConfirm = 0;
         }
         return;
     }
@@ -534,8 +566,8 @@ void PcMenuInput(int input)
         case PC_MENU_ACCEPT:
             if (sItems[sSelected] == ITEM_RESUME || sItems[sSelected] == ITEM_BACK)
                 PcMenuClose();
-            else if (sItems[sSelected] == ITEM_QUIT)
-                sConfirmQuit = 1;
+            else if (sItems[sSelected] == ITEM_QUIT || sItems[sSelected] == ITEM_TITLE)
+                sConfirm = sItems[sSelected];
             else if (sItems[sSelected] >= ITEM_BIND)
                 sWaitingBind = sItems[sSelected] - ITEM_BIND;
             else if (sItems[sSelected] == ITEM_RESET_CONTROLS)
@@ -633,6 +665,10 @@ static void PcMenuItemText(int item, char* label, char* value, size_t size)
             snprintf(label, size, "SALIR DEL JUEGO");
             break;
 
+        case ITEM_TITLE:
+            snprintf(label, size, "VOLVER AL TITULO");
+            break;
+
         case ITEM_BACK:
             snprintf(label, size, "VOLVER");
             break;
@@ -709,24 +745,88 @@ static void PcFillRect(uint32_t* dst, int x, int y, int w, int h, uint32_t color
 
     for (j = y; j < y + h; j++)
         for (i = x; i < x + w; i++)
-            if (i >= 0 && j >= 0 && i < gPcScreenW && j < GBA_SCREEN_H)
-                dst[j * gPcScreenW + i] = color;
+            if (i >= 0 && j >= 0 && i < sDrawW && j < sDrawH)
+                dst[j * sDrawW + i] = color;
+}
+
+/* What the menu shows now, for a host that draws it its own way: at most `rows` items, scrolled to
+   the selected one */
+void PcMenuGetView(struct PcMenuView* view, int rows)
+{
+    int i;
+
+    memset(view, 0, sizeof(*view));
+    view->title = sSection->title;
+    if (sConfirm)
+    {
+        int quit = sConfirm == ITEM_QUIT;
+
+        view->question = quit ? "¿Salir del juego?" : "¿Volver al título?";
+        view->note = "Lo no guardado se pierde";
+        view->hint = quit ? "A: SALIR   B: VOLVER" : "A: ACEPTAR   B: VOLVER";
+        return;
+    }
+    if (rows > PC_MENU_VIEW_ROWS)
+        rows = PC_MENU_VIEW_ROWS;
+    if (sSelected < sScroll)
+        sScroll = sSelected;
+    if (sSelected >= sScroll + rows)
+        sScroll = sSelected - rows + 1;
+    view->rows = sItemCount - sScroll < rows ? sItemCount - sScroll : rows;
+    view->moreAbove = sScroll > 0;
+    view->moreBelow = sScroll + view->rows < sItemCount;
+    for (i = 0; i < view->rows; i++)
+    {
+        struct PcMenuViewRow* row = &view->row[i];
+        int item = sScroll + i;
+
+        PcMenuItemText(sItems[item], row->label, row->value, sizeof(row->label));
+        row->selected = item == sSelected;
+        row->arrows = row->selected && row->value[0] != '\0' && sItems[item] < ITEM_BIND && sSeedDigit < 0 &&
+            sItems[item] != ITEM_RANDO_CURRENT;
+        row->digit = row->selected ? sSeedDigit : -1;
+    }
+    view->hint = "<> CAMBIAR   B: VOLVER";
+    if (sSeedDigit >= 0)
+        view->hint = "ARRIBA/ABAJO   <> MOVER";
+    else if (sSection == &sSections[PC_MENU_SECTION_CONTROLS])
+        view->hint = "B: VOLVER";
 }
 
 void PcMenuDraw(uint32_t* dst)
 {
-    /* Long lists (controls) get tighter lines and a wider panel */
-    const int spacing = sItemCount > 9 ? 9 : 12;
-    const int panelW = sSection == &sSections[PC_MENU_SECTION_CONTROLS] ?
-        (gPcScreenW - 8 < 236 ? gPcScreenW - 8 : 236) : 200;
-    const int panelH = 36 + spacing * sItemCount;
-    const int panelX = (gPcScreenW - panelW) / 2;
-    const int panelY = (GBA_SCREEN_H - panelH) / 2;
+    PcMenuDrawSized(dst, gPcScreenW, GBA_SCREEN_H);
+}
+
+/* The menu on a w x h canvas: twice as big on one of 320 x 240 or more (the 3DS bottom screen) */
+void PcMenuDrawSized(uint32_t* dst, int w, int h)
+{
+    const int S = (w >= 320 && h >= 240) ? 2 : 1;
+    /* Twice as big: a panel as wide as the screen, the items that fit, scrolled to the selected one.
+       Else long lists (controls) get tighter lines and a wider panel */
+    const int spacing = S == 2 ? 20 : (sItemCount > 9 ? 9 : 12);
+    const int itemsTop = S == 2 ? 30 : 22;
+    const int bottomH = S == 2 ? 26 : 14;
+    const int fit = S == 2 ? (h - 4 - itemsTop - bottomH) / spacing : sItemCount;
+    const int shown = sItemCount < fit ? sItemCount : fit;
+    const int panelW = S == 2 ? w - 4 :
+        (sSection == &sSections[PC_MENU_SECTION_CONTROLS] ? (w - 8 < 236 ? w - 8 : 236) : 200);
+    const int panelH = itemsTop + bottomH + spacing * shown;
+    const int panelX = (w - panelW) / 2;
+    const int panelY = (h - panelH) / 2;
     int i, y;
+
+    sDrawW = w;
+    sDrawH = h;
+    sDrawScale = S;
+    if (sSelected < sScroll)
+        sScroll = sSelected;
+    if (sSelected >= sScroll + shown)
+        sScroll = sSelected - shown + 1;
 
     /* Darken the paused game (on the 3DS the GPU does it, under a transparent menu frame) */
 #ifndef PC_HOST_3DS
-    for (i = 0; i < gPcScreenW * GBA_SCREEN_H; i++)
+    for (i = 0; i < w * h; i++)
     {
         uint32_t p = dst[i];
         dst[i] = 0xFF000000 | ((p >> 2) & 0x3F3F3F);
@@ -738,21 +838,35 @@ void PcMenuDraw(uint32_t* dst)
     PcFillRect(dst, panelX - 1, panelY - 1, panelW + 2, panelH + 2, COLOR_BORDER);
     PcFillRect(dst, panelX, panelY, panelW, panelH, COLOR_PANEL);
 
-    PcDrawText(dst, panelX + (panelW - PcTextWidth(sSection->title)) / 2, panelY + 6, sSection->title, COLOR_TITLE);
+    PcDrawText(dst, panelX + (panelW - PcTextWidth(sSection->title)) / 2, panelY + 6 * S, sSection->title, COLOR_TITLE);
 
-    if (sConfirmQuit)
+    if (sConfirm)
     {
-        const char* question = "SALIR DEL JUEGO?";
-        const char* hint = "ACEPTAR: SALIR   ESC: VOLVER";
+        int quit = sConfirm == ITEM_QUIT;
+        const char* question = quit ? "SALIR DEL JUEGO?" : "VOLVER AL TITULO?";
+#ifdef PC_HOST_3DS
+        const char* hint = quit ? "A: SALIR   B: VOLVER" : "A: ACEPTAR   B: VOLVER";
+#else
+        const char* hint = quit ? "ACEPTAR: SALIR   ESC: VOLVER" : "ACEPTAR: SI   ESC: VOLVER";
+#endif
 
-        PcDrawText(dst, panelX + (panelW - PcTextWidth(question)) / 2, panelY + panelH / 2 - 12, question, COLOR_TEXT);
-        PcDrawText(dst, panelX + (panelW - PcTextWidth("LO NO GUARDADO SE PIERDE")) / 2, panelY + panelH / 2 + 2,
+        PcDrawText(dst, panelX + (panelW - PcTextWidth(question)) / 2, panelY + panelH / 2 - 12 * S, question, COLOR_TEXT);
+        PcDrawText(dst, panelX + (panelW - PcTextWidth("LO NO GUARDADO SE PIERDE")) / 2, panelY + panelH / 2 + 2 * S,
             "LO NO GUARDADO SE PIERDE", COLOR_DIM);
-        PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - 14, hint, COLOR_DIM);
+        PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - 14 * S, hint, COLOR_DIM);
         return;
     }
 
-    for (i = 0, y = panelY + 22; i < sItemCount; i++, y += spacing)
+    /* More items above or below: a small arrow on the right */
+    if (sScroll > 0)
+        for (i = 0; i < 4; i++)
+            PcFillRect(dst, panelX + panelW - 12 - i, panelY + itemsTop - 8 + i, 1 + 2 * i, 1, COLOR_DIM);
+    if (sScroll + shown < sItemCount)
+        for (i = 0; i < 4; i++)
+            PcFillRect(dst, panelX + panelW - 12 - i, panelY + itemsTop + spacing * shown + 1 - i, 1 + 2 * i, 1,
+                COLOR_DIM);
+
+    for (i = sScroll, y = panelY + itemsTop; i < sScroll + shown; i++, y += spacing)
     {
         char label[32], value[40];
         uint32_t color = i == sSelected ? COLOR_SELECTED : COLOR_TEXT;
@@ -760,8 +874,8 @@ void PcMenuDraw(uint32_t* dst)
         PcMenuItemText(sItems[i], label, value, sizeof(label));
 
         if (i == sSelected)
-            PcDrawText(dst, panelX + 6, y, ">", COLOR_SELECTED);
-        PcDrawText(dst, panelX + 14, y, label, color);
+            PcDrawText(dst, panelX + 6 * S, y, ">", COLOR_SELECTED);
+        PcDrawText(dst, panelX + 14 * S, y, label, color);
 
         if (value[0] != '\0')
         {
@@ -771,24 +885,33 @@ void PcMenuDraw(uint32_t* dst)
                 snprintf(shown, sizeof(shown), "<%s>", value);
             else
                 snprintf(shown, sizeof(shown), "%s", value);
-            PcDrawText(dst, panelX + panelW - 8 - PcTextWidth(shown), y, shown, color);
+            PcDrawText(dst, panelX + panelW - 8 * S - PcTextWidth(shown), y, shown, color);
 
             /* The digit of the seed being edited is underlined */
             if (i == sSelected && sSeedDigit >= 0)
             {
                 char before[16];
                 char digit[2] = { value[sSeedDigit], '\0' };
-                int x = panelX + panelW - 8 - PcTextWidth(shown);
+                int x = panelX + panelW - 8 * S - PcTextWidth(shown);
 
                 snprintf(before, sizeof(before), "%.*s", sSeedDigit, value);
                 if (sSeedDigit > 0)
-                    x += PcTextWidth(before) + 1;
-                PcFillRect(dst, x, y + 8, PcTextWidth(digit), 1, COLOR_SELECTED);
+                    x += PcTextWidth(before) + S;
+                PcFillRect(dst, x, y + 8 * S, PcTextWidth(digit), S, COLOR_SELECTED);
             }
         }
     }
 
     {
+#ifdef PC_HOST_3DS
+        /* The 3DS's buttons, short enough for the menu twice as big */
+        const char* hint = "<> CAMBIAR   B: VOLVER";
+
+        if (sSeedDigit >= 0)
+            hint = "ARRIBA/ABAJO   <> MOVER";
+        else if (sSection == &sSections[PC_MENU_SECTION_CONTROLS])
+            hint = "B: VOLVER";
+#else
         const char* hint = "<> CAMBIAR   ESC: VOLVER";
 
         if (sWaitingBind >= 0)
@@ -797,6 +920,7 @@ void PcMenuDraw(uint32_t* dst)
             hint = "ARRIBA/ABAJO: DIGITO   <>: MOVER";
         else if (sSection == &sSections[PC_MENU_SECTION_CONTROLS])
             hint = "ACEPTAR: ASIGNAR   ESC: VOLVER";
-        PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - 12, hint, COLOR_DIM);
+#endif
+        PcDrawText(dst, panelX + (panelW - PcTextWidth(hint)) / 2, panelY + panelH - (S == 2 ? 20 : 12), hint, COLOR_DIM);
     }
 }

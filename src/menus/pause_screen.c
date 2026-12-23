@@ -12,6 +12,12 @@
 #include "menus/status_screen.h"
 #include "menus/pause_screen_map.h"
 #include "menus/pause_screen_sub_menus.h"
+#ifdef PLATFORM_PC
+/* First OAM slot of the sprites placed on the map (pause_wide_3ds.c moves them with it) */
+extern u8 gPcPauseMapOamStart;
+// The map's arrows as the 3DS view needs them (0x10 | right 1, left 2, up 4, down 8), or 0: as the game does
+extern u8 gPcPauseArrows;
+#endif // PLATFORM_PC
 
 #include "data/shortcut_pointers.h"
 #include "data/menus/pause_screen_data.h"
@@ -454,6 +460,15 @@ void PauseScreenUpdateMapArrows(void)
         PAUSE_SCREEN_DATA.canScrollDown = PAUSE_SCREEN_DATA.mapBottomBorder > PAUSE_SCREEN_DATA.mapViewY;
         PAUSE_SCREEN_DATA.canScrollLeft = PAUSE_SCREEN_DATA.mapViewX > PAUSE_SCREEN_DATA.mapLeftBorder;
         PAUSE_SCREEN_DATA.canScrollRight = PAUSE_SCREEN_DATA.mapRightBorder > PAUSE_SCREEN_DATA.mapViewX;
+#ifdef PLATFORM_PC
+        if (gPcPauseArrows != 0)
+        {
+            PAUSE_SCREEN_DATA.canScrollRight = (gPcPauseArrows & 1) != 0;
+            PAUSE_SCREEN_DATA.canScrollLeft = (gPcPauseArrows & 2) != 0;
+            PAUSE_SCREEN_DATA.canScrollUp = (gPcPauseArrows & 4) != 0;
+            PAUSE_SCREEN_DATA.canScrollDown = (gPcPauseArrows & 8) != 0;
+        }
+#endif // PLATFORM_PC
 
         // Draw if can scroll
         PAUSE_SCREEN_DATA.borderArrowsOam[sMapScreenArrowsData[0][0]].notDrawn = PAUSE_SCREEN_DATA.canScrollRight ? FALSE : TRUE;
@@ -1153,6 +1168,10 @@ void PauseScreenProcessOam(void)
 
     // Always process misc oam
     ProcessMenuOam(ARRAY_SIZE(PAUSE_SCREEN_DATA.miscOam), PAUSE_SCREEN_DATA.miscOam, sPauseScreenMiscOam);
+
+#ifdef PLATFORM_PC
+    gPcPauseMapOamStart = gNextOamSlot;
+#endif // PLATFORM_PC
 
     // Check process chozo hint oam
     if (PAUSE_SCREEN_DATA.typeFlags & PAUSE_SCREEN_TYPE_CHOZO_STATUE_HINT)

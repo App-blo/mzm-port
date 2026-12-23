@@ -25,6 +25,8 @@
 #include "log_3ds.h"
 #include "gpu_3ds.h"
 #include "bottom_3ds.h"
+#include "pause_wide_3ds.h"
+#include "pc_menu_view.h"
 
 /* The game runs on the main thread: its stack grows past libctru's default of 32 KB */
 u32 __stacksize__ = 256 * 1024;
@@ -42,6 +44,10 @@ u32 __ctru_linear_heap_size = 8 * 1024 * 1024;
 static aptHookCookie sAptCookie;
 static int sQuit;
 static uint16_t sSuppressedKeys;
+/* L held on the pause screen's map (it opens the options once) */
+static int sPauseLHeld;
+/* X held: a new press enlarges the pause screen's map */
+static int sPauseXHeld;
 static uint32_t sFrameCount;
 
 /* ---------------------------------------------------------------- System */
@@ -374,6 +380,33 @@ static float PcScale(void)
     return gPcConfig.scale ? 1.5f : 1.0f;
 }
 
+#ifdef MZM_PROF_PPU
+/* What a part of the frame costs while a menu is open, logged when it closes */
+struct PcCost {
+    u64 total, max;
+    u32 frames, slow;
+};
+
+static void PcCostAdd(struct PcCost* cost, u64 ticks)
+{
+    cost->total += ticks;
+    cost->frames++;
+    if (ticks > cost->max)
+        cost->max = ticks;
+    if (ticks > FRAME_TICKS / 2)
+        cost->slow++;
+}
+
+static void PcCostLog(const char* what, const struct PcCost* cost)
+{
+    double ms = 1000.0 / SYSCLOCK_ARM11;
+
+    if (cost->frames != 0)
+        LOG("%s: %lu cuadros, media %.2f ms, peor %.2f ms, %lu de más de 8 ms", what, (unsigned long)cost->frames,
+            (double)cost->total * ms / cost->frames, (double)cost->max * ms, (unsigned long)cost->slow);
+}
+#endif
+
 /*
  * Composes and shows the frame (gPcScreenW x 160) centered on the top screen. It waits for the
  * screen's refresh only when the frame came early: C3D_FRAME_SYNCDRAW would always wait for the
@@ -386,7 +419,23 @@ static void PcShowFrame(void)
     sLastPresent = svcGetSystemTick();
     PcProfMark("espera vblank");
 
+#ifdef MZM_PROF_PPU
+    {
+        static struct PcCost sPauseCost;
+        u64 t0 = svcGetSystemTick();
+
+        PcBottomFrame(sFrameCount);
+        if (PcGameBottomMode() == 2 && PcGamePauseWide())
+            PcCostAdd(&sPauseCost, svcGetSystemTick() - t0);
+        else if (sPauseCost.frames != 0)
+        {
+            PcCostLog("mapa de la pausa", &sPauseCost);
+            memset(&sPauseCost, 0, sizeof(sPauseCost));
+        }
+    }
+#else
     PcBottomFrame(sFrameCount);
+#endif
     PcGpuCompose(gPcScreenW, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
 #ifdef MZM_FRAME_DUMP
     if (sFrameCount % 150 == 0 && sFrameCount != 0)
@@ -736,18 +785,35 @@ void PcHostBackgroundWait(void)
 
 /* ---------------------------------------------------------------- Menu */
 
-static uint32_t sMenuFrame[PC_MAX_SCREEN_W * GBA_SCREEN_H];
+/* The options menu, drawn at the bottom screen's size */
+#define MENU_W 320
+#define MENU_H 240
+#define MENU_ROWS 9
+static uint32_t sMenuFrame[MENU_W * MENU_H];
 
 /* Runs the options menu until it closes; the game stays paused meanwhile */
 static void PcRunMenu(void)
 {
+    int first = 1, y0, y1;
+#ifdef MZM_PROF_PPU
+    struct PcCost cost;
+#endif
+
+    /* The settings may be on their way to the SD card */
+    PcHostBackgroundWait();
     if (!PcMenuIsOpen())
         PcMenuOpen();
     LOG("menú abierto");
+#ifdef MZM_PROF_PPU
+    memset(&cost, 0, sizeof(cost));
+#endif
 
     while (PcMenuIsOpen() && !sQuit)
     {
         u32 down;
+#ifdef MZM_PROF_PPU
+        u64 work = svcGetSystemTick();
+#endif
 
         if (!aptMainLoop())
         {
@@ -769,14 +835,36 @@ static void PcRunMenu(void)
         /* A new touch closes it; the touch that opened it, still held, does not repeat */
         if ((down & KEY_B) || (hidKeysDown() & KEY_TOUCH)) PcMenuInput(PC_MENU_BACK);
 
-        /* The menu draws on a transparent frame; the GPU darkens the paused game below it */
-        memset(sMenuFrame, 0, sizeof(sMenuFrame));
-        PcMenuDraw(sMenuFrame);
+        /* The menu in the pause screen's style, over the whole bottom screen */
+        {
+            struct PcMenuView view;
+
+            PcMenuGetView(&view, MENU_ROWS);
+            PcMenuSkinDraw(sMenuFrame, MENU_W, MENU_H, &view, first, &y0, &y1);
+            first = 0;
+        }
+#ifdef MZM_PROF_PPU
+        work = svcGetSystemTick() - work;
+#endif
         gspWaitForVBlank();
-        PcGpuShowMenu(sMenuFrame, gPcScreenW, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
+#ifdef MZM_PROF_PPU
+        {
+            u64 t0 = svcGetSystemTick();
+
+            PcGpuShowMenu(sMenuFrame, y0, y1, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
+            PcCostAdd(&cost, work + svcGetSystemTick() - t0);
+        }
+#else
+        PcGpuShowMenu(sMenuFrame, y0, y1, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
+#endif
     }
 
     LOG("menú cerrado");
+#ifdef MZM_PROF_PPU
+    PcCostLog("menú de opciones", &cost);
+#endif
+    /* The menu used the pause screen's texture */
+    PcPauseWideReset();
     /* Whatever closed the menu may still be held: keep it from reaching the game */
     hidScanInput();
     sSuppressedKeys = PcReadKeys(hidKeysHeld());
@@ -899,12 +987,60 @@ uint16_t PcHostPresent(const PcPixel* frame)
         if (PcBottomTouch(touch.px, touch.py))
             PcMenuOpen();
     }
+#ifdef MZM_TEST_MENU
+    /* Test builds: the options open by themselves once the demos run */
+    if (sFrameCount == 4800)
+        PcMenuOpen();
+#endif
     if (PcMenuIsOpen())
         PcRunMenu();
 
     keys = PcReadKeys(hidKeysHeld());
     sSuppressedKeys &= keys;
     keys = PcBottomKeys(keys);
+    if (PcGameBottomMode() == 2 && PcGamePauseWide() && !PcMenuIsOpen())
+    {
+        touchPosition touch;
+        int touching = (hidKeysHeld() & KEY_TOUCH) != 0;
+
+        if (touching)
+            hidTouchRead(&touch);
+        /* X enlarges the map; it is the game's A otherwise, not pressed until X is released */
+        if (hidKeysHeld() & KEY_X)
+        {
+            if (!sPauseXHeld)
+                PcPauseWideZoom();
+            if (!(hidKeysHeld() & KEY_A))
+            {
+                keys &= ~0x0001;
+                sSuppressedKeys |= 0x0001;
+            }
+        }
+        keys = PcPauseWideTouch(keys, touching, touching ? touch.px : 0, touching ? touch.py : 0);
+    }
+    else
+        PcPauseWideTouchReset();
+    sPauseXHeld = (hidKeysHeld() & KEY_X) != 0;
+
+    /* On the pause screen's map, L opens the options in place of the game's easy sleep (the
+       console sleeps by itself with the lid closed) */
+    if (PcGamePauseOnMap() && !PcMenuIsOpen())
+    {
+        if ((keys & 0x0200) && !sPauseLHeld)
+            PcMenuOpen();
+        sPauseLHeld = (keys & 0x0200) != 0;
+        keys &= ~0x0200;
+    }
+    else
+        sPauseLHeld = (keys & 0x0200) != 0;
+    keys = PcMenuGameKeys(keys);
+#ifdef MZM_TEST_PAUSE
+    /* Test builds: A through the title and the file select, then START to pause (GBA key bits) */
+    if (sFrameCount >= 300 && sFrameCount < 1800 && sFrameCount % 40 < 3)
+        keys |= 0x0001;
+    if (sFrameCount >= 2400 && sFrameCount < 2403)
+        keys |= 0x0008;
+#endif
 
     sFrameCount++;
 #ifdef MZM_PROF_PPU

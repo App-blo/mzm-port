@@ -316,6 +316,18 @@ uint16_t PcHostPresent(const uint32_t* frame)
                 fwrite(gPcOam, 1, PC_OAM_SIZE, f);
                 fclose(f);
             }
+            f = fopen("build/pal.bin", "wb");
+            if (f)
+            {
+                fwrite(gPcPalram, 1, PC_PALRAM_SIZE, f);
+                fclose(f);
+            }
+            f = fopen("build/io.bin", "wb");
+            if (f)
+            {
+                fwrite(gPcIo, 1, 0x60, f);
+                fclose(f);
+            }
         }
     }
 

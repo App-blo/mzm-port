@@ -73,9 +73,11 @@ static C3D_RenderTarget* sBottom;
 /* The bottom screen: its interface (all but the map) and the map's 32 x 32 cells */
 static C3D_Tex sBottomUiTex;
 static C3D_Tex sBottomMapTex;
+/* The pause screen's map, and a cell of the grid around it (repeated) */
+static C3D_Tex sPauseMapTex, sPauseGridTex;
 static C3D_RenderTarget* sFrameTarget;
-/* The last gameplay frame, halved three times (a blur once enlarged again) */
-#define BLUR_STEPS 3
+/* The last gameplay frame, halved twice (a soft blur once enlarged again) */
+#define BLUR_STEPS 2
 static C3D_Tex sBlurTex[BLUR_STEPS];
 static C3D_RenderTarget* sBlurTarget[BLUR_STEPS];
 static int sBlurW;
@@ -160,6 +162,12 @@ int PcGpuInit(void)
     C3D_TexFlush(&sBottomMapTex);
     C3D_TexSetFilter(&sBottomUiTex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetFilter(&sBottomMapTex, GPU_NEAREST, GPU_NEAREST);
+    if (!C3D_TexInit(&sPauseMapTex, PAUSE_MAP_TEX_W, PAUSE_MAP_TEX_W, GPU_RGBA5551) ||
+        !C3D_TexInit(&sPauseGridTex, 8, 8, GPU_RGBA5551))
+        return 0;
+    C3D_TexSetFilter(&sPauseMapTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetFilter(&sPauseGridTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&sPauseGridTex, GPU_REPEAT, GPU_REPEAT);
 
     for (i = 0; i < 4; i++)
     {
@@ -256,6 +264,8 @@ void PcGpuExit(void)
     C3D_RenderTargetDelete(sBottom);
     C3D_TexDelete(&sBottomUiTex);
     C3D_TexDelete(&sBottomMapTex);
+    C3D_TexDelete(&sPauseMapTex);
+    C3D_TexDelete(&sPauseGridTex);
     C3D_TexDelete(&sFrameTex);
     for (i = 0; i < 4; i++)
     {
@@ -814,7 +824,7 @@ static void PcDrawFrameOnScreen(C3D_Tex* tex, int w, float scale, int filter, u3
     PcQuad(left, top, left + dw, top + dh, 0.0f, 1.0f, (float)w / TEX_W, 1.0f - (float)GBA_SCREEN_H / TEX_H);
 }
 
-/* Halves the frame (w columns) three times: each texel the average of 2 x 2 of the step before */
+/* Halves the frame (w columns) BLUR_STEPS times: each texel the average of 2 x 2 of the step before */
 static void PcBlurFrame(int w)
 {
     C3D_Tex* src = &sFrameTex;
@@ -864,32 +874,49 @@ static void PcDrawBlurOnTop(float scale)
     env = C3D_GetTexEnv(0);
     C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
     C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
-    C3D_TexEnvColor(env, 0xFF585858);
+    C3D_TexEnvColor(env, 0xFF888888);
     /* Half a texel in from the edges: the enlarged picture never reaches past them */
     PcQuad(left, top, left + dw, top + dh, 0.5f / tex->width, 1.0f - 0.5f / tex->height,
         (bw - 0.5f) / tex->width, 1.0f - (bh - 0.5f) / tex->height);
 }
 
-/* The frame texture's middle GBA_SCREEN_W columns (of w), enlarged to the bottom screen's width;
-   alpha-tested for the menu */
-static void PcDrawFrameOnBottom(C3D_Tex* tex, int w, int filter)
+/* A solid rectangle on the current target */
+static void PcSolidRect(float x0, float y0, float x1, float y1, u32 color)
+{
+    PcEnvSolid(color);
+    PcQuad(x0, y0, x1, y1, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+/* The frame texture's middle GBA_SCREEN_W columns (of w) on the bottom screen: enlarged to its
+   width (`fit`, with the picture filter), or 1:1 in a frame */
+static void PcDrawFrameOnBottom(int w, int fit, int filter)
 {
     int sx = w > GBA_SCREEN_W ? (w - GBA_SCREEN_W) / 2 : 0, sw = w > GBA_SCREEN_W ? GBA_SCREEN_W : w;
-    float dw = (float)BOTTOM_W, dh = GBA_SCREEN_H * dw / sw;
-    float top = (BOTTOM_H - dh) / 2.0f;
+    float dw = fit ? (float)BOTTOM_W : (float)sw, dh = GBA_SCREEN_H * dw / sw;
+    float left = (BOTTOM_W - dw) / 2.0f, top = (BOTTOM_H - dh) / 2.0f;
 
-    C3D_TexSetFilter(tex, filter ? GPU_LINEAR : GPU_NEAREST, filter ? GPU_LINEAR : GPU_NEAREST);
-    C3D_TexBind(0, tex);
-    C3D_AlphaTest(tex == &sMenuTex, GPU_GREATER, 0);
+    if (!fit)
+    {
+        /* The interface's colors: a dark background, a gold frame around the picture */
+        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        PcBlendNone();
+        PcSolidRect(0.0f, 0.0f, BOTTOM_W, BOTTOM_H, 0xFF301408);
+        PcSolidRect(left - 4, top - 4, left + dw + 4, top + dh + 4, 0xFFD0A050);
+        PcSolidRect(left - 2, top - 2, left + dw + 2, top + dh + 2, 0xFF200C04);
+        filter = 0;
+    }
+    C3D_TexSetFilter(&sFrameTex, filter ? GPU_LINEAR : GPU_NEAREST, filter ? GPU_LINEAR : GPU_NEAREST);
+    C3D_TexBind(0, &sFrameTex);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
     PcBlendNone();
     PcEnvTexture();
-    PcQuad(0.0f, top, dw, top + dh, (float)sx / TEX_W, 1.0f, (float)(sx + sw) / TEX_W,
+    PcQuad(left, top, left + dw, top + dh, (float)sx / TEX_W, 1.0f, (float)(sx + sw) / TEX_W,
         1.0f - (float)GBA_SCREEN_H / TEX_H);
 }
 
-void PcGpuSetGameScreen(int onBottom, int blurCapture)
+void PcGpuSetGameScreen(int where, int blurCapture)
 {
-    sGameOnBottom = onBottom;
+    sGameOnBottom = where;
     sBlurCapture = blurCapture;
 }
 
@@ -918,6 +945,34 @@ void PcGpuBottomFlush(int ui, int map)
         C3D_TexFlush(&sBottomMapTex);
 }
 
+uint16_t* PcGpuPauseMap(void)
+{
+    PcGpuFrameStart();
+    return (uint16_t*)sPauseMapTex.data;
+}
+
+uint16_t* PcGpuPauseGrid(void)
+{
+    PcGpuFrameStart();
+    return (uint16_t*)sPauseGridTex.data;
+}
+
+uint32_t* PcGpuPauseUi(void)
+{
+    PcGpuFrameStart();
+    return (uint32_t*)sMenuTex.data;
+}
+
+void PcGpuPauseFlush(int map, int grid, int ui)
+{
+    if (map)
+        C3D_TexFlush(&sPauseMapTex);
+    if (grid)
+        C3D_TexFlush(&sPauseGridTex);
+    if (ui)
+        C3D_TexFlush(&sMenuTex);
+}
+
 void PcGpuSetBottom(const struct PcBottomView* view)
 {
     sBottomView = *view;
@@ -929,6 +984,36 @@ static void PcBottomQuad(C3D_Tex* tex, float x0, float y0, float x1, float y1, f
 {
     PcQuad(x0, y0, x1, y1, tx / tex->width, 1.0f - ty / tex->height, (tx + (x1 - x0) / zoom) / tex->width,
         1.0f - (ty + (y1 - y0) / zoom) / tex->height);
+}
+
+/* The pause screen: the grid everywhere, the map on it, the frame over both */
+static void PcDrawPause(const struct PcBottomView* v)
+{
+    float z = v->pauseZoom, x = -v->pauseX * z, y = -v->pauseY * z;
+    /* From a cell far to the left and up, so the texture's coordinates stay positive */
+    float u = (v->pauseX + 1024.0f) / 8.0f, t = -(v->pauseY + 1024.0f) / 8.0f;
+
+    C3D_TexBind(0, &sPauseGridTex);
+    PcQuad(0.0f, 0.0f, BOTTOM_W, BOTTOM_H, u, 1.0f + t, u + BOTTOM_W / z / 8.0f, 1.0f + t - BOTTOM_H / z / 8.0f);
+    C3D_AlphaTest(true, GPU_GREATER, 0);
+    C3D_TexBind(0, &sPauseMapTex);
+    PcQuad(x, y, x + PAUSE_MAP_TEX_W * z, y + PAUSE_MAP_TEX_W * z, 0.0f, 1.0f, 1.0f, 0.0f);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
+    C3D_TexSetFilter(&sMenuTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexBind(0, &sMenuTex);
+    PcBottomQuad(&sMenuTex, 0, 0, BOTTOM_W, BOTTOM_H, 0, 0, 1);
+    if (v->pauseFade != 0)
+    {
+        int evy = v->pauseFade < 0 ? -v->pauseFade : v->pauseFade;
+
+        PcBlendAlpha(evy, 16 - evy);
+        PcEnvSolid(v->pauseFade < 0 ? 0xFF000000 : 0xFFFFFFFF);
+        PcQuad(0.0f, 0.0f, BOTTOM_W, BOTTOM_H, 0.0f, 0.0f, 0.0f, 0.0f);
+        PcEnvTexture();
+    }
+    PcBlendNone();
 }
 
 static void PcDrawBottom(void)
@@ -947,6 +1032,12 @@ static void PcDrawBottom(void)
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     PcBlendNone();
     PcEnvTexture();
+
+    if (v->pause)
+    {
+        PcDrawPause(v);
+        return;
+    }
 
     C3D_TexBind(0, &sBottomUiTex);
     PcBottomQuad(&sBottomUiTex, 0, 0, BOTTOM_W, BOTTOM_H, 0, 0, 1);
@@ -986,7 +1077,15 @@ void PcGpuCompose(int w, float scale, int filter)
     }
     sLastW = w;
 
-    if (sGameOnBottom)
+    if (sGameOnBottom == PC_GAME_BOTTOM_VIEW)
+    {
+        C3D_RenderTargetClear(sTop, C3D_CLEAR_ALL, 0x000000FF, 0);
+        C3D_FrameDrawOn(sTop);
+        PcSetProjection(1);
+        PcDrawBlurOnTop(scale);
+        PcDrawBottom();
+    }
+    else if (sGameOnBottom)
     {
         /* The top keeps the last gameplay frame, blurred and darkened; the game is below, 1:1 */
         C3D_RenderTargetClear(sTop, C3D_CLEAR_ALL, 0x000000FF, 0);
@@ -996,7 +1095,7 @@ void PcGpuCompose(int w, float scale, int filter)
         C3D_RenderTargetClear(sBottom, C3D_CLEAR_ALL, 0x000000FF, 0);
         C3D_FrameDrawOn(sBottom);
         PcSetProjection(2);
-        PcDrawFrameOnBottom(&sFrameTex, w, filter);
+        PcDrawFrameOnBottom(w, sGameOnBottom == PC_GAME_BOTTOM_FIT, filter);
         /* The interface comes back once the game leaves */
         sBottomPending = 1;
     }
@@ -1018,28 +1117,36 @@ void PcGpuCompose(int w, float scale, int filter)
 }
 
 /*
- * Options menu: the last frame darkened, the menu on top. `menu` is ABGR8888, w x 160, alpha 0
- * where the menu draws nothing.
+ * Options menu: the last frame blurred on the top screen, the menu on the bottom one. `menu` is
+ * ABGR8888, 320 x 240, alpha 0 where the menu draws nothing; its rows y0 to y1 - 1 changed since
+ * the last call.
  */
-void PcGpuShowMenu(const uint32_t* menu, int w, float scale, int filter)
+void PcGpuShowMenu(const uint32_t* menu, int y0, int y1, float scale, int filter)
 {
     uint32_t* tex = (uint32_t*)sMenuTex.data;
     int x, y;
 
-    for (y = 0; y < GBA_SCREEN_H; y++)
+    /* The GPU must be done with the texture */
+    PcGpuFrameStart();
+    /* Into the menu texture, in the GPU's tiled layout (8x8 blocks of 64 texels, Z-ordered) */
+    for (y = y0; y < y1; y++)
     {
-        for (x = 0; x < w; x++)
+        for (x = 0; x < BOTTOM_W; x++)
         {
-            uint32_t c = menu[y * w + x];
+            uint32_t c = menu[y * BOTTOM_W + x];
+            uint32_t index = (uint32_t)((y >> 3) * (TEX_W / 8) * 64 + (x >> 3) * 64 +
+                ((x & 1) | ((x & 2) << 1) | ((x & 4) << 2)) + (((y & 1) << 1) | ((y & 2) << 2) | ((y & 4) << 3)));
 
             /* 0xAABBGGRR -> 0xRRGGBBAA */
-            tex[gPcTexRow[y] + gPcTexCol[x]] =
-                ((c & 0xFF) << 24) | (((c >> 8) & 0xFF) << 16) | (((c >> 16) & 0xFF) << 8) | (c >> 24);
+            tex[index] = ((c & 0xFF) << 24) | (((c >> 8) & 0xFF) << 16) | (((c >> 16) & 0xFF) << 8) | (c >> 24);
         }
     }
 
-    PcGpuFrameStart();
-    /* The top: the frame the menu opened over, blurred and darkened; the menu on the bottom, 1:1 */
+    if (y1 > y0)
+        C3D_TexFlush(&sMenuTex);
+
+    /* The top: the frame the menu opened over, blurred and darkened; the menu on the bottom, over
+       that frame darkened */
     if (!sGameOnBottom)
         PcBlurFrame(sLastW);
     C3D_RenderTargetClear(sTop, C3D_CLEAR_ALL, 0x000000FF, 0);
@@ -1049,15 +1156,17 @@ void PcGpuShowMenu(const uint32_t* menu, int w, float scale, int filter)
     C3D_RenderTargetClear(sBottom, C3D_CLEAR_ALL, 0x000000FF, 0);
     C3D_FrameDrawOn(sBottom);
     PcSetProjection(2);
-    PcDrawFrameOnBottom(&sFrameTex, sLastW, filter);
-    {
-        /* Darkens the frame below the menu */
-        C3D_AlphaTest(false, GPU_ALWAYS, 0);
-        PcBlendAlpha(8, 8);
-        PcEnvSolid(0x80000000);
-        PcQuad(0.0f, 0.0f, BOTTOM_W, BOTTOM_H, 0.0f, 0.0f, 0.0f, 0.0f);
-    }
-    PcDrawFrameOnBottom(&sMenuTex, w, filter);
+    PcDrawFrameOnBottom(sLastW, sGameOnBottom != PC_GAME_BOTTOM_1X && sGameOnBottom != PC_GAME_BOTTOM_VIEW, filter);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    PcBlendAlpha(8, 8);
+    PcSolidRect(0.0f, 0.0f, BOTTOM_W, BOTTOM_H, 0xFF000000);
+    /* The menu, 1:1 */
+    C3D_TexSetFilter(&sMenuTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexBind(0, &sMenuTex);
+    C3D_AlphaTest(true, GPU_GREATER, 0);
+    PcBlendNone();
+    PcEnvTexture();
+    PcQuad(0.0f, 0.0f, BOTTOM_W, BOTTOM_H, 0.0f, 1.0f, (float)BOTTOM_W / TEX_W, 1.0f - (float)BOTTOM_H / TEX_H);
     sBottomPending = 1;
     C3D_FrameEnd(0);
     sInFrame = 0;
