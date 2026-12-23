@@ -224,10 +224,26 @@ static void PcRow(uint32_t* dst, int w, int h, int rowY, const struct PcMenuView
     }
 }
 
+/* The background: made once, then only its top bar, when the name box's width changes */
+static void PcMakeBackground(const char* title)
+{
+    static int sBgExtra = -1;
+    int nameW = PcText(NULL, 0, 0, 0, 0, title, 0, 0);
+    int extra = nameW > NAME_BOX_TEXT ? ((nameW - NAME_BOX_TEXT + 1) & ~1) : 0;
+
+    if (extra != sBgExtra)
+        PcPauseWideMenu(sBg, "VOLVER", extra, sBgExtra >= 0);
+    sBgExtra = extra;
+}
+
+void PcMenuSkinPrepare(void)
+{
+    PcMakeBackground("OPCIONES");
+}
+
 int PcMenuSkinDraw(uint32_t* dst, int w, int h, const struct PcMenuView* view, int force, int* y0, int* y1)
 {
     static struct PcMenuView sShown;
-    static int sBgExtra = -1;
     int i, all;
 
     *y0 = *y1 = 0;
@@ -258,15 +274,7 @@ int PcMenuSkinDraw(uint32_t* dst, int w, int h, const struct PcMenuView* view, i
     sShown = *view;
     *y1 = H;
 
-    /* The background: made once, then only its top bar, when the name box's width changes */
-    {
-        int nameW = PcText(NULL, 0, 0, 0, 0, view->title, 0, 0);
-        int extra = nameW > NAME_BOX_TEXT ? ((nameW - NAME_BOX_TEXT + 1) & ~1) : 0;
-
-        if (extra != sBgExtra)
-            PcPauseWideMenu(sBg, "VOLVER", extra, sBgExtra >= 0);
-        sBgExtra = extra;
-    }
+    PcMakeBackground(view->title);
     PcBackground(dst, w, 0, H);
     PcCentered(dst, w, h, NAME_Y, view->title, COLOR_NAME, COLOR_NAME_OUT);
 

@@ -92,10 +92,15 @@ static const struct PcConfigKey sKeys[] = {
 
 #define KEY_COUNT (int)(sizeof(sKeys) / sizeof(sKeys[0]))
 
+/* The values as last given to PcConfigWrite, and whether the file has them */
+static int sSaved[KEY_COUNT];
+static volatile int sSavedValid;
+
 void PcConfigLoad(const char* dir)
 {
     char line[256];
     FILE* f;
+    int found = 0, i;
 
     PcConfigResetControls();
     snprintf(sConfigPath, sizeof(sConfigPath), "%smzm.ini", dir ? dir : "");
@@ -108,7 +113,6 @@ void PcConfigLoad(const char* dir)
         char* eq = strchr(line, '=');
         char* name = line;
         char* end;
-        int i;
 
         if (eq == NULL || line[0] == '#' || line[0] == ';')
             continue;
@@ -132,20 +136,24 @@ void PcConfigLoad(const char* dir)
                 if (value > sKeys[i].max)
                     value = sKeys[i].max;
                 *sKeys[i].value = value;
+                found++;
             }
         }
     }
     fclose(f);
+
+    /* A file with every setting needs no writing until one changes */
+    for (i = 0; i < KEY_COUNT; i++)
+        sSaved[i] = *sKeys[i].value;
+    sSavedValid = found == KEY_COUNT;
 }
 
-void PcConfigSave(void)
+/* Writes sSaved to the file (on the 3DS, on a thread of its own) */
+static void PcConfigWrite(void)
 {
     FILE* f;
     int i, ok;
     char tempPath[sizeof(sConfigPath) + 4];
-
-    if (sConfigPath[0] == '\0')
-        return;
 
     /* Written apart then renamed, so a failed write never leaves half a file */
     snprintf(tempPath, sizeof(tempPath), "%s.tmp", sConfigPath);
@@ -153,6 +161,7 @@ void PcConfigSave(void)
     if (f == NULL)
     {
         fprintf(stderr, "config: could not write %s\n", tempPath);
+        sSavedValid = 0;
         return;
     }
 
@@ -168,14 +177,14 @@ void PcConfigSave(void)
 
         /* The name of the key / button, as a reminder (only the number is read) */
         if (strncmp(sKeys[i].name, "key_", 4) == 0)
-            PcHostInputName(PC_INPUT_KEYBOARD, *sKeys[i].value, name, sizeof(name));
+            PcHostInputName(PC_INPUT_KEYBOARD, sSaved[i], name, sizeof(name));
         else if (strncmp(sKeys[i].name, "pad_", 4) == 0)
-            PcHostInputName(PC_INPUT_GAMEPAD, *sKeys[i].value, name, sizeof(name));
+            PcHostInputName(PC_INPUT_GAMEPAD, sSaved[i], name, sizeof(name));
 
         if (name[0] != '\0')
-            fprintf(f, "%s = %d  # %s\n", sKeys[i].name, *sKeys[i].value, name);
+            fprintf(f, "%s = %d  # %s\n", sKeys[i].name, sSaved[i], name);
         else
-            fprintf(f, "%s = %d\n", sKeys[i].name, *sKeys[i].value);
+            fprintf(f, "%s = %d\n", sKeys[i].name, sSaved[i]);
     }
     ok = !ferror(f);
     ok = fclose(f) == 0 && ok;
@@ -188,7 +197,35 @@ void PcConfigSave(void)
     {
         fprintf(stderr, "config: could not write %s\n", sConfigPath);
         remove(tempPath);
+        sSavedValid = 0;
     }
+}
+
+/* Saves the settings, if any changed since the last time */
+void PcConfigSave(void)
+{
+    int i, same = sSavedValid;
+
+    if (sConfigPath[0] == '\0')
+        return;
+    for (i = 0; i < KEY_COUNT; i++)
+        same = same && sSaved[i] == *sKeys[i].value;
+    if (same)
+        return;
+
+#ifdef PC_HOST_3DS
+    /* The job reads sSaved */
+    PcHostBackgroundWait();
+#endif
+    for (i = 0; i < KEY_COUNT; i++)
+        sSaved[i] = *sKeys[i].value;
+    sSavedValid = 1;
+#ifdef PC_HOST_3DS
+    /* The SD takes ~130 ms */
+    PcHostBackgroundStart(PcConfigWrite);
+#else
+    PcConfigWrite();
+#endif
 }
 
 uint32_t PcRandoFreshSeed(void);

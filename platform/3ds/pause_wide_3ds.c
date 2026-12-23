@@ -1030,6 +1030,9 @@ static int PcStillVramChanged(void)
     return memcmp(sSeenVram, gPcVram, 0x8000) != 0 || memcmp(sSeenVram + 0xC000, gPcVram + 0xC000, 0x2000) != 0;
 }
 
+/* The texture was used for something else: every block goes there again */
+static int sUiLost;
+
 int PcPauseWideRender(uint32_t* ui, uint16_t* map, uint16_t* grid)
 {
     int all, vram, oam, io, i, flags, any = 0;
@@ -1087,6 +1090,12 @@ int PcPauseWideRender(uint32_t* ui, uint16_t* map, uint16_t* grid)
     {
         PcPauseWideUiColors(ui);
         flags |= PAUSE_UI;
+    }
+    if (sUiLost)
+    {
+        memset(gPcPauseWideDirty, 1, sizeof(gPcPauseWideDirty));
+        flags |= PAUSE_UI;
+        sUiLost = 0;
     }
     return flags;
 }
@@ -1172,7 +1181,7 @@ void PcPauseWideMenu(uint16_t* out, const char* label, int nameExtra, int barOnl
 /* Composes everything again on the next render (the pause screen was opened again) */
 void PcPauseWideReset(void)
 {
-    sComposed = 0;
+    sUiLost = 1;
 }
 
 /* ---------------------------------------------------------------- The view: moving and enlarging the map */
@@ -1382,7 +1391,7 @@ void PcPauseWideClosed(void)
 {
     sPlaced = 0;
     if (sZoomChanged)
-        PcHostBackgroundStart(PcConfigSave); /* the SD card takes its time */
+        PcConfigSave();
     sZoomChanged = 0;
 }
 

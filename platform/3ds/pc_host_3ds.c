@@ -797,10 +797,9 @@ static void PcRunMenu(void)
     int first = 1, y0, y1;
 #ifdef MZM_PROF_PPU
     struct PcCost cost;
+    u64 opening = 0, last = 0;
 #endif
 
-    /* The settings may be on their way to the SD card */
-    PcHostBackgroundWait();
     if (!PcMenuIsOpen())
         PcMenuOpen();
     LOG("menú abierto");
@@ -852,7 +851,10 @@ static void PcRunMenu(void)
             u64 t0 = svcGetSystemTick();
 
             PcGpuShowMenu(sMenuFrame, y0, y1, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
-            PcCostAdd(&cost, work + svcGetSystemTick() - t0);
+            last = work + svcGetSystemTick() - t0;
+            if (cost.frames == 0)
+                opening = last;
+            PcCostAdd(&cost, last);
         }
 #else
         PcGpuShowMenu(sMenuFrame, y0, y1, PcScale(), gPcConfig.filter != PC_FILTER_NONE);
@@ -862,6 +864,8 @@ static void PcRunMenu(void)
     LOG("menú cerrado");
 #ifdef MZM_PROF_PPU
     PcCostLog("menú de opciones", &cost);
+    LOG("menú de opciones: abrir %.2f ms, cerrar %.2f ms", (double)opening * 1000.0 / SYSCLOCK_ARM11,
+        (double)last * 1000.0 / SYSCLOCK_ARM11);
 #endif
     /* The menu used the pause screen's texture */
     PcPauseWideReset();
@@ -994,6 +998,10 @@ uint16_t PcHostPresent(const PcPixel* frame)
 #endif
     if (PcMenuIsOpen())
         PcRunMenu();
+
+    /* While the game starts, a wait does not show */
+    if (sFrameCount == 0)
+        PcMenuSkinPrepare();
 
     keys = PcReadKeys(hidKeysHeld());
     sSuppressedKeys &= keys;

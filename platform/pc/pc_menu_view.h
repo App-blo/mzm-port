@@ -40,4 +40,7 @@ void PcMenuGetView(struct PcMenuView* view, int rows);
  */
 int PcMenuSkinDraw(uint32_t* dst, int w, int h, const struct PcMenuView* view, int force, int* y0, int* y1);
 
+/* Makes the menu's background ahead of time (~100 ms on the Old 2DS), for its first opening */
+void PcMenuSkinPrepare(void);
+
 #endif
