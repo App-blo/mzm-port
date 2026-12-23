@@ -40,6 +40,17 @@ void PcPauseWideMenu(uint16_t* out, const char* label, int nameExtra, int barOnl
 void PcPauseWideReset(void);
 
 /*
+ * The gameplay's interface, in the same style (bottom_3ds.c). The visor: the pause screen's frame
+ * and bars, without its buttons, over the status screen's background (PAUSE_WIDE_W x PAUSE_WIDE_H,
+ * ABGR). Its bars, which go over the cards, have PAUSE_VISOR_BAR as alpha.
+ */
+#define PAUSE_VISOR_BAR 0xFE000000u
+void PcPauseWideVisor(uint32_t* out);
+/* The name box's inside with an area's name (48 x 8), and Samus's icon (16 x 8, frames 0 to 3) */
+void PcPauseWideAreaName(uint32_t* dst, int pitch, int area);
+void PcPauseWideSamus(uint32_t* dst, int pitch, int suitless, int frame);
+
+/*
  * The touch screen on the pause screen's map (touching: held, at x, y): the top bar's sides
  * press L and R, the bottom right corner A; dragging moves the map. The + pad
  * moves it too. Returns the game's keys with all that.

@@ -153,7 +153,7 @@ int PcGpuInit(void)
         GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) |
         GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
         GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
-    if (!C3D_TexInit(&sBottomUiTex, BOTTOM_UI_TEX_W, BOTTOM_UI_TEX_H, GPU_RGB565) ||
+    if (!C3D_TexInit(&sBottomUiTex, BOTTOM_UI_TEX_W, BOTTOM_UI_TEX_H, GPU_RGBA5551) ||
         !C3D_TexInit(&sBottomMapTex, BOTTOM_MAP_TEX_W, BOTTOM_MAP_TEX_H, GPU_RGB565))
         return 0;
     memset(sBottomUiTex.data, 0, BOTTOM_UI_TEX_W * BOTTOM_UI_TEX_H * 2);
@@ -1039,18 +1039,18 @@ static void PcDrawBottom(void)
         return;
     }
 
-    C3D_TexBind(0, &sBottomUiTex);
-    PcBottomQuad(&sBottomUiTex, 0, 0, BOTTOM_W, BOTTOM_H, 0, 0, 1);
     C3D_TexBind(0, &sBottomMapTex);
     PcBottomQuad(&sBottomMapTex, v->viewX, v->viewY, v->viewX + v->viewW, v->viewY + v->viewH, v->mapX, v->mapY,
         v->zoom);
 
-    if (v->markerW > 0)
-    {
-        PcEnvSolid(v->markerColor);
-        PcQuad((float)v->markerX, (float)v->markerY, (float)(v->markerX + v->markerW),
-            (float)(v->markerY + v->markerH), 0.0f, 0.0f, 0.0f, 0.0f);
-    }
+    /* Samus, then the interface, with a window for the map */
+    C3D_AlphaTest(true, GPU_GREATER, 0);
+    C3D_TexBind(0, &sBottomUiTex);
+    if (v->iconW > 0)
+        PcBottomQuad(&sBottomUiTex, v->iconX, v->iconY, v->iconX + v->iconW * v->zoom, v->iconY + v->iconH * v->zoom,
+            v->iconTexX, v->iconTexY, v->zoom);
+    PcBottomQuad(&sBottomUiTex, 0, 0, BOTTOM_W, BOTTOM_H, 0, 0, 1);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
 }
 
 /* Composes the frame the PPU left in the layers and shows it */

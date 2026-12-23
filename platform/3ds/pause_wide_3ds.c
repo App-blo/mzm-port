@@ -79,6 +79,8 @@ static const uint8_t* sVram = gPcVram;
 static const uint8_t* sPal = gPcPalram;
 static const uint8_t* sIo = gPcIo;
 static int sMenu;
+/* sMenu for the gameplay's interface (PcPauseWideVisor): the L button's whole box, no hint */
+static int sVisor;
 /* The left label's extra length (OPCIONES, or the menu's VOLVER) and the name box's (menu: the
    section's name) */
 static int sPillExtra = PILL_EXTRA;
@@ -109,7 +111,7 @@ static int PcBg1Source(int x, int y, int* sx, int* sy)
         *sy = y;
         return 0;
     }
-    if (sMenu && y >= 16 && y < H - 8)
+    if (sMenu && y >= 16 && y < H - 8 && !(sVisor && y < 2 * BUTTON_H && x < 2 * BUTTON_W))
         return NONE;
     /* The L and R buttons, twice as big in the corners */
     if (y < 2 * BUTTON_H && (x < 2 * BUTTON_W || x >= W - 2 * BUTTON_W))
@@ -1179,6 +1181,137 @@ void PcPauseWideMenu(uint16_t* out, const char* label, int nameExtra, int barOnl
 }
 
 /* Composes everything again on the next render (the pause screen was opened again) */
+/* ---------------------------------------------------------------- The gameplay's interface */
+
+#define ABGR(c) (0xFF000000 | ((uint32_t)PcTo8((c) >> 10) << 16) | ((uint32_t)PcTo8((c) >> 5) << 8) | PcTo8(c))
+/* The status screen's background: this tile of the pause screen's graphics, with this palette */
+#define GLASS_TILE 0x2E0
+#define GLASS_PAL 0xB
+/* The inside of the L button's box, without the button: a plate of the bar's metal */
+#define PLATE_X0 3
+#define PLATE_X1 20
+#define PLATE_Y0 3
+#define PLATE_Y1 18
+
+static uint32_t PcTo8(uint32_t c)
+{
+    c &= 31;
+    return (c << 3) | (c >> 2);
+}
+
+void PcPauseWideVisor(uint32_t* out)
+{
+    int x, y, k;
+
+    if (!sMenuLoaded)
+        PcMenuLoad();
+    sVram = sMenuVram;
+    sPal = sMenuPal;
+    sIo = sMenuIo;
+    sMenu = sVisor = 1;
+    sPillExtra = MENU_PILL_EXTRA;
+    sNameExtra = 0;
+    sLabel = "";
+    /* Without the map's grid (BG3): see-through behind the frame */
+    PcMenuIoWrite(IO_DISPCNT, 0x0600);
+    PcComposeStill(0, H);
+    PcPauseWideCompose(0, H, 1);
+    memset(gPcPauseWideDirty, 1, sizeof(gPcPauseWideDirty));
+    PcPauseWideUiColors(out);
+    PcMenuIoWrite(IO_DISPCNT, 0x0E00);
+    sVisor = 0;
+    /* The pause screen's map composes everything again */
+    sStillValid = 0;
+    sComposed = 0;
+
+    /* The corners: the L button's box, a plate in place of the button, on both sides. The bar
+       between them: its plain part and the name box's wing, the right side's on the left too */
+    for (y = 0; y < 2 * BUTTON_H; y++)
+    {
+        uint32_t* row = &out[y * W];
+
+        for (x = 2 * BUTTON_W; x < W / 2 - 28; x++)
+            row[x] = y < 16 ? row[W - 1 - x] : 0;
+        for (x = 0; x < 2 * BUTTON_W; x++)
+        {
+            if (x >= PLATE_X0 && x <= PLATE_X1 && y >= PLATE_Y0 && y <= PLATE_Y1)
+                row[x] = x == PLATE_X0 || x == PLATE_X1 || y == PLATE_Y0 || y == PLATE_Y1 ? 0x101810FF : 0x314231FF;
+            row[W - 1 - x] = row[x];
+        }
+        if (y >= 16)
+            for (x = W / 2; x < W - 2 * BUTTON_W; x++)
+                row[x] = 0;
+    }
+
+    /* The status screen's background behind it all, darker toward the edges, as a visor's glass */
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++)
+        {
+            uint32_t over = out[y * W + x], a = over & 0xFF, c = 0;
+            int dx = x - W / 2, dy = y - H / 2;
+            /* 205 / 256 in the middle, down to 97 / 256 */
+            int light = 205 - 97 * dx * dx / 40000 - 97 * dy * dy / 22500;
+            int at = GLASS_TILE * 32 + (y & 7) * 4 + ((x & 7) >> 1);
+            int i = (x & 1) ? sMenuVram[at] >> 4 : sMenuVram[at] & 0xF;
+            uint32_t glass = ABGR(PcPal(GLASS_PAL * 16 + i));
+
+            if (light < 97)
+                light = 97;
+            for (k = 0; k < 3; k++)
+            {
+                uint32_t g = (((glass >> (k * 8)) & 0xFF) * (uint32_t)light) >> 8;
+                uint32_t o = (over >> (24 - k * 8)) & 0xFF;
+
+                c |= ((o * a + g * (255 - a)) / 255) << (k * 8);
+            }
+            /* The bars: marked, to go over the cards (PAUSE_VISOR_BAR) */
+            out[y * W + x] = c | (a == 255 ? PAUSE_VISOR_BAR : 0xFF000000);
+        }
+}
+
+/* The pause screen's sprites the interface uses, as in its VRAM (from OBJ tile 0) */
+static uint8_t sHudObj[0x8000] __attribute__((aligned(4)));
+
+/* `n` tiles in a row, 1:1 (color 0 is left alone) */
+static void PcObjTiles(uint32_t* dst, int pitch, int tile, int n, int pal)
+{
+    int x, y;
+
+    if (sHudObj[0x3000 + 0x2F40] == 0 && sHudObj[0x800] == 0)
+    {
+        CallLZ77UncompVram(sMapScreenAreaNamesEnglishGfx, sHudObj + 0x800);
+        CallLZ77UncompVram(sTankIconsGfx, sHudObj + 0x3000);
+    }
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < n * 8; x++)
+        {
+            uint8_t b = sHudObj[(tile + (x >> 3)) * 32 + y * 4 + ((x & 7) >> 1)];
+            int i = (x & 1) ? b >> 4 : b & 0xF;
+
+            if (i != 0)
+                dst[y * pitch + x] = ABGR(sTankIconsPal[pal * 16 + i]);
+        }
+}
+
+void PcPauseWideAreaName(uint32_t* dst, int pitch, int area)
+{
+    static const uint8_t tiles[] = { 0x46, 0x4C, 0x52, 0x58, 0x5E, 0x40, 0x64 };
+
+    if (area >= 0 && area < (int)sizeof(tiles))
+        PcObjTiles(dst, pitch, tiles[area], 6, 5);
+}
+
+void PcPauseWideSamus(uint32_t* dst, int pitch, int suitless, int frame)
+{
+    static const uint16_t tiles[] = { 0x2FA, 0x2FC, 0x2FE, 0x312 };
+
+    /* Without the suit it is a tile, in the middle of the two */
+    if (suitless)
+        PcObjTiles(dst + 4, pitch, 0x280 + frame, 1, 6);
+    else
+        PcObjTiles(dst, pitch, tiles[frame], 2, 6);
+}
+
 void PcPauseWideReset(void)
 {
     sUiLost = 1;

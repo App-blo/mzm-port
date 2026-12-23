@@ -17,8 +17,8 @@ void PcGpuReadFrame(uint32_t* out, int w);
 int PcGpuDrawCalls(void);
 /*
  * The bottom screen (bottom_3ds.c): its interface (BOTTOM_UI_TEX_W x BOTTOM_UI_TEX_H, the screen
- * in its top left) and the map's 32 x 32 cells (BOTTOM_MAP_TEX_W x BOTTOM_MAP_TEX_H), RGB565 in
- * the GPU's tiled layout: 8x8 blocks of 64 texels, Z-ordered inside.
+ * in its top left, see-through where the map shows, and Samus's icon beside it), RGBA5551, and the
+ * map's 32 x 32 cells (BOTTOM_MAP_TEX_W x BOTTOM_MAP_TEX_H), RGB565; in the GPU's tiled layout: 8x8 blocks of 64 texels, Z-ordered inside.
  */
 #define BOTTOM_UI_TEX_W 512
 #define BOTTOM_UI_TEX_H 256
@@ -41,8 +41,9 @@ struct PcBottomView
     int show;                       /* 0: black */
     int viewX, viewY, viewW, viewH; /* where the map goes on the screen */
     int mapX, mapY, zoom;           /* the map's texel at its top left, and how much bigger */
-    int markerX, markerY, markerW, markerH; /* a rectangle over it, when markerW > 0 */
-    uint32_t markerColor;           /* 0xAABBGGRR */
+    /* An icon over it, under the interface, when iconW > 0: its place on the screen, and in the
+       interface's texture; `zoom` times bigger too */
+    int iconX, iconY, iconW, iconH, iconTexX, iconTexY;
     /* The pause screen instead: its map's pixel at the screen's top left, and its zoom */
     int pause;
     float pauseX, pauseY, pauseZoom;

@@ -1001,7 +1001,10 @@ uint16_t PcHostPresent(const PcPixel* frame)
 
     /* While the game starts, a wait does not show */
     if (sFrameCount == 0)
+    {
         PcMenuSkinPrepare();
+        PcBottomPrepare();
+    }
 
     keys = PcReadKeys(hidKeysHeld());
     sSuppressedKeys &= keys;

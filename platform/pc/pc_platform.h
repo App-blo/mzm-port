@@ -291,6 +291,8 @@ uint32_t PcRandoFreshSeed(void);
 void PcGameRefreshTilemaps(void);
 /* pc_game_map.c: the area map for the 3DS bottom screen */
 int PcGameBottomMode(void);
+/* Whether Samus is without her suit */
+int PcGameSuitless(void);
 int PcGameSteady(void);
 int PcGamePauseWide(void);
 int PcGamePauseArea(int* samusX, int* samusY);

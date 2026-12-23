@@ -54,6 +54,11 @@ int PcGameBottomMode(void)
     return 0;
 }
 
+int PcGameSuitless(void)
+{
+    return gEquipment.suitType == SUIT_SUITLESS;
+}
+
 /* Whether the pause screen shows a map (its area's or the world's): L there is the easy sleep */
 int PcGamePauseOnMap(void)
 {
