@@ -25,7 +25,12 @@ struct PcConfig gPcConfig = {
     .volume = 100,
     .language = 0,
     .mapZoom = 1,
+#ifdef PC_HOST_3DS
+    /* The game always starts at its title, and continues from its own saves */
+    .suspend = 0,
+#else
     .suspend = 1,
+#endif
     .keyBind = { 27, 29, 42, 40, 79, 80, 82, 81, 22, 4 },
     .padBind = { 0, 1, 4, 6, 14, 13, 11, 12, 10, 9 },
 };
@@ -64,7 +69,12 @@ static const struct PcConfigKey sKeys[] = {
     { "volume", &gPcConfig.volume, 0, 100 },
     { "language", &gPcConfig.language, 0, 5 },
     { "map_zoom", &gPcConfig.mapZoom, 1, 2 },
+#ifdef PC_HOST_3DS
+    /* Not "suspend": older versions wrote it as 1 */
+    { "resume_on_start", &gPcConfig.suspend, 0, 1 },
+#else
     { "suspend", &gPcConfig.suspend, 0, 1 },
+#endif
     { "rando_seed", &gPcConfig.randoSeed, 0, 999999999 },
     { "rando_pool", &gPcConfig.randoPool, 0, 3 },
     { "rando_hints", &gPcConfig.randoHints, 0, 1 },

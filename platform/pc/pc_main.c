@@ -240,7 +240,7 @@ void PcRunFrame(void)
     if (sInMainLoop && !sResumeChecked)
     {
         sResumeChecked = 1;
-        if (PcSuspendLoad())
+        if (gPcConfig.suspend && PcSuspendLoad())
         {
             /* The restored IO holds the keys of back then */
             PcIoWrite16(IO_KEYINPUT, (uint16_t)(~keys & 0x3FF));

@@ -331,7 +331,7 @@ struct PcConfig {
     int volume;           /* 0 to 100 */
     int language;         /* 0 = the system's language, 1 = English ... 5 = Spanish (European version) */
     int mapZoom;          /* 3DS: how much bigger the pause screen's map is, 1 or 2 */
-    int suspend;          /* 1 = closing during gameplay saves a suspend point */
+    int suspend;          /* 1 = closing during gameplay saves a suspend point, and the next start continues from it */
     int randoSeed;        /* Randomizer: seed of new random games, 0 = a new one each time */
     int randoPool;        /* Randomizer: what is shuffled (enum PcRandoPool) */
     int randoHints;       /* Randomizer: 0 = hint statues already seated (as MZMR), 1 = standing, original hints */
